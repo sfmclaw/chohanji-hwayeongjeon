@@ -1,22 +1,69 @@
-import React, { useMemo, useState } from 'react';
-import { Swords, Flame, Sparkles, Undo2, SkipForward, MessageSquareQuote, Flag } from 'lucide-react';
-import { getStageByChapter } from '../data/campaigns';
-import { OFFICER_MAP, UNIT_CLASS_LABELS } from '../data/officers';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Compass,
+  Crosshair,
+  Eye,
+  FastForward,
+  Flag,
+  Flame,
+  MessageSquareQuote,
+  Package,
+  SkipForward,
+  Sparkles,
+  Swords,
+  Undo2,
+  Wheat,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
+import { deriveElevationGrid, getStageByChapter } from '../data/campaigns';
+import { OFFICER_MAP } from '../data/officers';
+import { CONSUMABLE_DEFS, EQUIPMENT_MAP, getPromotedClassTitle } from '../data/progression';
 import { audioEngine } from '../engine/audioEngine';
 import {
+  ANGLE_LABEL,
   applyStratagem,
+  canTriggerAdjacentDuel,
+  canTriggerFieldPersuade,
+  computeCombatPreview,
+  consumeTurnFood,
+  executeDualBondSkill,
   executeUltimateSkill,
   getAttackableTargets,
+  getAvailableDualSkills,
   getReachableTiles,
+  grantUnitExp,
   initBattleUnits,
+  ISO_DIRECTION_LABEL,
   processTurnStartEffects,
   resolveBasicAttack,
   runEnemyTurnAll,
   STRATAGEMS,
   TERRAIN_META,
+  vectorToIsoDirection,
   type StratagemId,
 } from '../engine/tacticalEngine';
-import type { GameState, Officer, TacticalUnit, TerrainType } from '../types/game';
+import {
+  isoScreenToGrid,
+  renderIsometricBattlefield,
+  type FloatingPopup,
+  type IsoCamera,
+  type MoveAnimationState,
+  type ProjectileEffect,
+} from '../renderer/isometricRenderer';
+import type {
+  AttackAngleRelation,
+  BattleSummaryPayload,
+  CombatPreview,
+  ConsumableId,
+  DualBondSkill,
+  GameState,
+  IsoDirection,
+  Officer,
+  TacticalUnit,
+  TerrainType,
+} from '../types/game';
+import { BattleClashOverlay } from './BattleClashOverlay';
 import { DebateModal } from './DebateModal';
 import { DuelModal } from './DuelModal';
 import { FullBodyStage } from './FullBodyStage';
@@ -24,24 +71,39 @@ import { UltimateCutinOverlay } from './UltimateCutinOverlay';
 
 interface TacticalBoardViewProps {
   state: GameState;
-  onBattleEnd: (victory: boolean, turns: number, featAchieved: boolean) => void;
+  stageChapter: number; // 0: 연무장 수련전, 1~6: 정규 전역
+  onToggleFastCombat: () => void;
+  onConsumeBattleItem: (id: ConsumableId) => void;
+  onBattleEnd: (summary: BattleSummaryPayload) => void;
   onRetreatToCouncil: () => void;
 }
 
-const STATUS_KO: Record<string, string> = {
-  frozen: '빙',
-  confused: '혼',
-  burning: '화',
-  rallied: '고',
-  weakened: '약',
-};
+interface PendingClash {
+  attacker: Officer;
+  defender: Officer;
+  attackerSide: 'ally' | 'enemy';
+  attackerTroopsBefore: number;
+  defenderTroopsBefore: number;
+  damage: number;
+  counterDamage: number;
+  angle: AttackAngleRelation;
+  isCritical: boolean;
+  onDone: () => void;
+}
 
 export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   state,
+  stageChapter,
+  onToggleFastCombat,
+  onConsumeBattleItem,
   onBattleEnd,
   onRetreatToCouncil,
 }) => {
-  const stage = getStageByChapter(state.chapter);
+  const stage = useMemo(() => getStageByChapter(stageChapter), [stageChapter]);
+  const elevationGrid = useMemo(
+    () => stage.elevationGrid ?? deriveElevationGrid(stage.grid),
+    [stage],
+  );
   const introScript = state.faction === 'chu' ? stage.introChu : stage.introHan;
   const outroScript = state.faction === 'chu' ? stage.outroChu : stage.outroHan;
 
@@ -59,31 +121,135 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       state.domestic.training,
       state.equippedTreasures,
       state.enemyMoralePenaltyNext,
+      state.officerProgress,
+      state.deployRoster,
     ),
   );
-  const [logs, setLogs] = useState<string[]>([`${stage.title} 개전! 아군 부대를 선택해 이동·공격·책략을 내리세요.`]);
-  const [selectedUid, setSelectedUid] = useState<string | null>(() => null);
-  const [actionMode, setActionMode] = useState<'move' | 'attack' | 'stratagem' | 'ultimate'>('move');
+
+  // 전장 행군 군량 · 전리품 · 생포 기록
+  const [battleFood, setBattleFood] = useState(state.domestic.food);
+  const [foodSpent, setFoodSpent] = useState(0);
+  const [foodLooted, setFoodLooted] = useState(0);
+  const [goldLooted, setGoldLooted] = useState(0);
+  const [lootedChestIds, setLootedChestIds] = useState<Set<string>>(() => new Set());
+  const [lootedDepotKeys, setLootedDepotKeys] = useState<Set<string>>(() => new Set());
+  const [lootedConsumables, setLootedConsumables] = useState<ConsumableId[]>([]);
+  const [lootedEquipmentIds, setLootedEquipmentIds] = useState<string[]>([]);
+  const [capturedOfficerIds, setCapturedOfficerIds] = useState<string[]>([]);
+
+  const [logs, setLogs] = useState<string[]>([
+    `${stage.title} 개전! 아군 부대를 탭해 이동·측배후 기습·책략·인접 접전을 펼치세요.`,
+  ]);
+  const [selectedUid, setSelectedUid] = useState<string | null>(() =>
+    units.find((u) => u.side === 'ally' && u.hp > 0)?.uid ?? null,
+  );
+  const [actionMode, setActionMode] = useState<'move' | 'attack' | 'stratagem' | 'ultimate' | 'dual' | 'item' | 'face'>('move');
   const [activeStratagem, setActiveStratagem] = useState<StratagemId>('fire');
-  const [undoSnap, setUndoSnap] = useState<{ uid: string; x: number; y: number } | null>(null);
+  const [activeDualInfo, setActiveDualInfo] = useState<{ skill: DualBondSkill; partnerUid: string } | null>(null);
+  const [undoSnap, setUndoSnap] = useState<{ uid: string; x: number; y: number; isoFacing: IsoDirection } | null>(null);
+  const [previewTargetUid, setPreviewTargetUid] = useState<string | null>(null);
+  const [showThreat, setShowThreat] = useState(false);
 
-  const [cutinOfficer, setCutinOfficer] = useState<{ officer: Officer; targetX: number; targetY: number; casterUid: string } | null>(null);
-  const [activeDuel, setActiveDuel] = useState<[string, string] | null>(null);
-  const [duelUsed, setDuelUsed] = useState(false);
-  const [activeDebate, setActiveDebate] = useState<[string, string] | null>(null);
-  const [debateUsed, setDebateUsed] = useState(false);
+  // 연출 모달 상태
+  const [cutinData, setCutinData] = useState<{
+    officer: Officer;
+    partnerOfficer?: Officer;
+    dualSkill?: DualBondSkill;
+    targetX: number;
+    targetY: number;
+    casterUid: string;
+    partnerUid?: string;
+  } | null>(null);
+  const [pendingClash, setPendingClash] = useState<PendingClash | null>(null);
+  const [activeDuel, setActiveDuel] = useState<{ allyUid: string; enemyUid: string } | null>(null);
+  const [activeDebate, setActiveDebate] = useState<{ allyUid: string; enemyUid: string } | null>(null);
 
-  const pushLog = (msg: string) => setLogs((prev) => [msg, ...prev].slice(0, 24));
+  // 2.5D Canvas 카메라 & 애니메이션 refs
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [camera, setCamera] = useState<IsoCamera>(() => ({
+    panX: 0,
+    panY: 0,
+    zoom: typeof window !== 'undefined' && window.innerWidth < 640 ? 0.64 : 0.94,
+  }));
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
+
+  const moveAnimRef = useRef<MoveAnimationState | null>(null);
+  const projectilesRef = useRef<ProjectileEffect[]>([]);
+  const popupsRef = useRef<FloatingPopup[]>([]);
+  const portraitCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const dragRef = useRef<{ active: boolean; startX: number; startY: number; basePanX: number; basePanY: number; moved: boolean }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    basePanX: 0,
+    basePanY: 0,
+    moved: false,
+  });
+
+  const pushLog = (msg: string) => setLogs((prev) => [msg, ...prev].slice(0, 26));
+
+  const addPopup = (gx: number, gy: number, text: string, color = '#fff3d1', scale = 1) => {
+    const elev = elevationGrid[Math.round(gy)]?.[Math.round(gx)] ?? 0;
+    popupsRef.current.push({
+      id: `${Date.now()}_${Math.random()}`,
+      gx,
+      gy,
+      elev,
+      text,
+      color,
+      startTime: performance.now(),
+      durationMs: 1200,
+      scale,
+    });
+  };
+
+  const addProjectile = (fromX: number, fromY: number, toX: number, toY: number, kind: ProjectileEffect['kind']) => {
+    projectilesRef.current.push({
+      id: `${Date.now()}_${Math.random()}`,
+      fromX,
+      fromY,
+      toX,
+      toY,
+      kind,
+      startTime: performance.now(),
+      durationMs: 360,
+    });
+  };
+
+  // 초상 이미지 캐시 프리로드
+  useEffect(() => {
+    const cache = portraitCacheRef.current;
+    for (const u of units) {
+      const off = OFFICER_MAP[u.officerId];
+      if (!off || cache.has(off.bustUrl)) continue;
+      const img = new Image();
+      img.src = off.bustUrl;
+      cache.set(off.bustUrl, img);
+    }
+  }, [units]);
 
   const selectedUnit = useMemo(() => units.find((u) => u.uid === selectedUid) ?? null, [units, selectedUid]);
-  const selectedOfficer = selectedUnit ? OFFICER_MAP[selectedUnit.officerId] : OFFICER_MAP[state.faction === 'chu' ? 'yuji' : 'lvzhi'];
+  const selectedOfficer = selectedUnit
+    ? OFFICER_MAP[selectedUnit.officerId]
+    : OFFICER_MAP[state.faction === 'chu' ? 'yuji' : 'lvzhi'];
+
+  const isStarving = battleFood <= 0;
+  const estTurnFoodCost = useMemo(
+    () =>
+      units
+        .filter((u) => u.side === 'ally' && u.hp > 0)
+        .reduce((sum, u) => sum + Math.max(18, Math.round(u.hp / 160)), 0),
+    [units],
+  );
 
   const reachableKeys = useMemo(() => {
     if (!selectedUnit || selectedUnit.side !== 'ally' || selectedUnit.hasMoved || actionMode !== 'move') {
       return new Set<string>();
     }
-    return new Set(getReachableTiles(selectedUnit, units, grid).map((p) => `${p.x},${p.y}`));
-  }, [selectedUnit, units, grid, actionMode]);
+    return new Set(getReachableTiles(selectedUnit, units, grid, state.officerProgress).map((p) => `${p.x},${p.y}`));
+  }, [selectedUnit, units, grid, actionMode, state.officerProgress]);
 
   const attackableUids = useMemo(() => {
     if (!selectedUnit || selectedUnit.side !== 'ally' || selectedUnit.hasActed) return new Set<string>();
@@ -106,20 +272,185 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     if (actionMode === 'ultimate' && selectedOfficer?.ultimate && selectedUnit.spirit >= 100) {
       return new Set(
         units
-          .filter((u) => u.hp > 0 && Math.abs(u.x - selectedUnit.x) + Math.abs(u.y - selectedUnit.y) <= selectedOfficer.ultimate!.range)
+          .filter(
+            (u) =>
+              u.hp > 0 &&
+              Math.abs(u.x - selectedUnit.x) + Math.abs(u.y - selectedUnit.y) <= selectedOfficer.ultimate!.range,
+          )
+          .map((u) => u.uid),
+      );
+    }
+    if (actionMode === 'dual' && activeDualInfo) {
+      return new Set(
+        units
+          .filter(
+            (u) =>
+              u.hp > 0 &&
+              Math.abs(u.x - selectedUnit.x) + Math.abs(u.y - selectedUnit.y) <= activeDualInfo.skill.range,
+          )
           .map((u) => u.uid),
       );
     }
     return new Set<string>();
-  }, [selectedUnit, units, actionMode, activeStratagem, selectedOfficer]);
+  }, [selectedUnit, units, actionMode, activeStratagem, selectedOfficer, activeDualInfo]);
+
+  const threatKeys = useMemo(() => {
+    if (!showThreat) return new Set<string>();
+    const set = new Set<string>();
+    for (const u of units) {
+      if (u.side !== 'enemy' || u.hp <= 0) continue;
+      for (const p of getReachableTiles(u, units, grid)) {
+        set.add(`${p.x},${p.y}`);
+      }
+    }
+    return set;
+  }, [showThreat, units, grid]);
+
+  // 인접 전용 단기접전 / 전장 회유 / 2인 합체 오의 후보
+  const adjacentDuelTargets = useMemo(() => {
+    if (!selectedUnit || selectedUnit.side !== 'ally' || selectedUnit.hasActed) return [];
+    return units.filter((u) => canTriggerAdjacentDuel(selectedUnit, u));
+  }, [selectedUnit, units]);
+
+  const adjacentPersuadeTargets = useMemo(() => {
+    if (!selectedUnit || selectedUnit.side !== 'ally' || selectedUnit.hasActed) return [];
+    return units.filter((u) => canTriggerFieldPersuade(selectedUnit, u, stage.diplomacyTargetId));
+  }, [selectedUnit, units, stage.diplomacyTargetId]);
+
+  const availableDualSkills = useMemo(() => {
+    if (!selectedUnit || selectedUnit.side !== 'ally') return [];
+    return getAvailableDualSkills(selectedUnit, units, state.bonds, state.swornDualIds);
+  }, [selectedUnit, units, state.bonds, state.swornDualIds]);
+
+  const dualPartnerUids = useMemo(
+    () => new Set(availableDualSkills.map((d) => d.partner.uid)),
+    [availableDualSkills],
+  );
+
+  // 사전 교전 예측 계산
+  const combatPreview: CombatPreview | null = useMemo(() => {
+    if (!selectedUnit || !previewTargetUid || actionMode !== 'attack') return null;
+    const def = units.find((u) => u.uid === previewTargetUid && u.hp > 0);
+    if (!def) return null;
+    return computeCombatPreview(selectedUnit, def, units, grid, state.equippedTreasures, state.bonds, {
+      elevationGrid,
+      officerProgress: state.officerProgress,
+      isStarving,
+    });
+  }, [selectedUnit, previewTargetUid, actionMode, units, grid, state.equippedTreasures, state.bonds, elevationGrid, state.officerProgress, isStarving]);
+
+  // 최신 렌더 상태를 ref로 동기화 (60fps rAF 루프)
+  const renderStateRef = useRef({
+    grid,
+    elevationGrid,
+    units,
+    chests: stage.chests ?? [],
+    lootedChestIds,
+    lootedDepotKeys,
+    reachableKeys,
+    attackableUids,
+    threatKeys,
+    dualPartnerUids,
+    selectedUid,
+    previewTargetUid,
+  });
+  renderStateRef.current = {
+    grid,
+    elevationGrid,
+    units,
+    chests: stage.chests ?? [],
+    lootedChestIds,
+    lootedDepotKeys,
+    reachableKeys,
+    attackableUids,
+    threatKeys,
+    dualPartnerUids,
+    selectedUid,
+    previewTargetUid,
+  };
+
+  // Canvas 리사이즈 & rAF 렌더링 루프
+  useEffect(() => {
+    if (phase !== 'playing') return;
+    const canvas = canvasRef.current;
+    const wrap = wrapRef.current;
+    if (!canvas || !wrap) return;
+
+    const resize = () => {
+      const rect = wrap.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const w = Math.max(300, Math.floor(rect.width));
+      const h = Math.max(300, Math.floor(rect.height));
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      if (w < 520 && cameraRef.current.zoom > 0.72) {
+        setCamera({ panX: 0, panY: 0, zoom: 0.56 });
+      }
+    };
+    resize();
+
+    const ro = new ResizeObserver(resize);
+    ro.observe(wrap);
+
+    let raf = 0;
+    const tick = (now: number) => {
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const w = canvas.width / dpr;
+        const h = canvas.height / dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        // 만료된 연출 정리
+        if (moveAnimRef.current && now - moveAnimRef.current.startTime > moveAnimRef.current.durationMs) {
+          moveAnimRef.current = null;
+        }
+        projectilesRef.current = projectilesRef.current.filter((p) => now - p.startTime <= p.durationMs);
+        popupsRef.current = popupsRef.current.filter((p) => now - p.startTime <= p.durationMs);
+
+        const rs = renderStateRef.current;
+        renderIsometricBattlefield({
+          ctx,
+          canvasW: w,
+          canvasH: h,
+          grid: rs.grid,
+          elevationGrid: rs.elevationGrid,
+          units: rs.units,
+          chests: rs.chests,
+          lootedChestIds: rs.lootedChestIds,
+          lootedDepotKeys: rs.lootedDepotKeys,
+          reachableKeys: rs.reachableKeys,
+          attackableUids: rs.attackableUids,
+          threatKeys: rs.threatKeys,
+          dualPartnerUids: rs.dualPartnerUids,
+          selectedUid: rs.selectedUid,
+          previewTargetUid: rs.previewTargetUid,
+          camera: cameraRef.current,
+          timeMs: now,
+          moveAnim: moveAnimRef.current,
+          projectiles: projectilesRef.current,
+          popups: popupsRef.current,
+          portraitCache: portraitCacheRef.current,
+        });
+      }
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+
+    return () => {
+      ro.disconnect();
+      window.cancelAnimationFrame(raf);
+    };
+  }, [phase]);
 
   const checkBattleState = (nextUnits: TacticalUnit[], nextTurn: number) => {
     const aliveAllies = nextUnits.filter((u) => u.side === 'ally' && u.hp > 0);
     const aliveEnemies = nextUnits.filter((u) => u.side === 'enemy' && u.hp > 0);
-    const bossUidPrefix = 'enemy_0_';
-    const bossDead = !nextUnits.some((u) => u.uid.startsWith(bossUidPrefix) && u.hp > 0);
+    const bossDead = !nextUnits.some((u) => u.boss && u.hp > 0);
 
-    if (aliveEnemies.length === 0 || bossDead) {
+    if (aliveEnemies.length === 0 || (stage.isTraining ? aliveEnemies.length === 0 : bossDead)) {
       audioEngine.playSfx('drum');
       setPhase('outro');
       setOutroIdx(0);
@@ -132,262 +463,819 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     return false;
   };
 
-  const handleCellClick = (x: number, y: number) => {
-    if (phase !== 'playing') return;
+  // 보물상자·병참고 점령 보상 처리
+  const checkTileLoot = (unit: TacticalUnit, x: number, y: number) => {
+    if (unit.side !== 'ally') return;
+    const chest = (stage.chests ?? []).find((c) => c.x === x && c.y === y && !lootedChestIds.has(c.id));
+    if (chest) {
+      setLootedChestIds((prev) => new Set(prev).add(chest.id));
+      setGoldLooted((g) => g + chest.gold);
+      let extra = '';
+      if (chest.consumableId) {
+        setLootedConsumables((prev) => [...prev, chest.consumableId!]);
+        const cName = CONSUMABLE_DEFS.find((d) => d.id === chest.consumableId)?.name ?? chest.consumableId;
+        extra = ` · ${cName}`;
+      }
+      if (chest.equipmentId) {
+        setLootedEquipmentIds((prev) => [...prev, chest.equipmentId!]);
+        const eName = EQUIPMENT_MAP[chest.equipmentId]?.name ?? chest.equipmentId;
+        extra += ` · ${eName}`;
+      }
+      audioEngine.playSfx('heal');
+      addPopup(x, y, `寶 +${chest.gold}냥!`, '#ffe588', 1.1);
+      pushLog(`【보물상자 개봉】 ${chest.label} 획득! 군자금 +${chest.gold}냥${extra}`);
+    }
+
+    const key = `${x},${y}`;
+    if (grid[y]?.[x] === 'depot' && !lootedDepotKeys.has(key)) {
+      const foodGain = stage.depotFood ?? 320;
+      setLootedDepotKeys((prev) => new Set(prev).add(key));
+      setBattleFood((f) => f + foodGain);
+      setFoodLooted((f) => f + foodGain);
+      audioEngine.playSfx('drum');
+      addPopup(x, y, `倉 군량 +${foodGain}석`, '#a4f0a8', 1.05);
+      pushLog(`【병참고 점령】 현지 군량 +${foodGain}석 노획!`);
+    }
+  };
+
+  // 확정 교전 실행 (2.5D 부대 격돌 컷신 연동)
+  const executeConfirmedAttack = (attacker: TacticalUnit, defender: TacticalUnit) => {
+    const aimDir = vectorToIsoDirection(defender.x - attacker.x, defender.y - attacker.y);
+    const atkOff = OFFICER_MAP[attacker.officerId];
+    const defOff = OFFICER_MAP[defender.officerId];
+    const res = resolveBasicAttack(
+      attacker,
+      defender,
+      units,
+      grid,
+      state.equippedTreasures,
+      state.bonds,
+      Math.random,
+      { elevationGrid, officerProgress: state.officerProgress, isStarving },
+    );
+
+    const projKind = atkOff.unitClass === 'archer' ? 'arrow' : 'slash';
+    addProjectile(attacker.x, attacker.y, defender.x, defender.y, projKind);
+    audioEngine.playSfx('sword');
+    setPreviewTargetUid(null);
+    setUndoSnap(null);
+
+    const applyResult = () => {
+      const { updatedUnit: expAtk, leveledUp } = grantUnitExp(
+        {
+          ...attacker,
+          hp: Math.max(0, attacker.hp - res.counterDamage),
+          isoFacing: aimDir,
+          hasActed: true,
+          spirit: Math.min(100, attacker.spirit + 26),
+        },
+        res.expGain,
+      );
+
+      const nextUnits = units.map((u) => {
+        if (u.uid === defender.uid) return { ...u, hp: Math.max(0, u.hp - res.damage) };
+        if (u.uid === attacker.uid) return expAtk;
+        return u;
+      });
+      setUnits(nextUnits);
+
+      addPopup(
+        defender.x,
+        defender.y,
+        `${res.isCritical ? '★' : ''}-${res.damage.toLocaleString()}`,
+        res.angle === 'back' ? '#ff9f4d' : res.isCritical ? '#ffdf6b' : '#ff7a66',
+        res.isCritical || res.angle === 'back' ? 1.2 : 1,
+      );
+      if (res.counterDamage > 0) {
+        addPopup(attacker.x, attacker.y, `-${res.counterDamage.toLocaleString()}`, '#ffb3a6', 0.92);
+      }
+      addPopup(attacker.x, attacker.y - 0.35, `+${res.expGain} EXP`, '#9ae6ff', 0.85);
+      if (leveledUp) {
+        audioEngine.playSfx('heal');
+        addPopup(attacker.x, attacker.y - 0.7, `LEVEL UP! Lv.${expAtk.level}`, '#ffe985', 1.25);
+        pushLog(`★ ${atkOff.name} 레벨업! Lv.${expAtk.level} 달성 (최대 병력 +110명)`);
+      }
+
+      if (res.captured) {
+        setCapturedOfficerIds((prev) => (prev.includes(defOff.id) ? prev : [...prev, defOff.id]));
+        addPopup(defender.x, defender.y - 0.5, '생포 성공!', '#ffd778', 1.15);
+      }
+      pushLog(res.summary);
+      setActionMode('move');
+      checkBattleState(nextUnits, turn);
+    };
+
+    setPendingClash({
+      attacker: atkOff,
+      defender: defOff,
+      attackerSide: attacker.side,
+      attackerTroopsBefore: attacker.hp,
+      defenderTroopsBefore: defender.hp,
+      damage: res.damage,
+      counterDamage: res.counterDamage,
+      angle: res.angle,
+      isCritical: res.isCritical,
+      onDone: () => {
+        setPendingClash(null);
+        applyResult();
+      },
+    });
+  };
+
+  // 타일 클릭(탭) 처리
+  const handleTileTap = (x: number, y: number) => {
+    if (phase !== 'playing' || pendingClash || cutinData) return;
     const occupant = units.find((u) => u.hp > 0 && u.x === x && u.y === y);
 
-    // 1) 공격 / 책략 / 오의 대상 클릭
+    // 1) 공격 / 책략 / 오의 / 합체오의 대상 클릭
     if (selectedUnit && occupant && attackableUids.has(occupant.uid)) {
       if (actionMode === 'attack') {
-        audioEngine.playSfx('sword');
-        const res = resolveBasicAttack(
-          selectedUnit,
-          occupant,
-          units,
-          grid,
-          state.equippedTreasures,
-          state.bonds,
-        );
-        const nextUnits = units.map((u) => {
-          if (u.uid === occupant.uid) return { ...u, hp: Math.max(0, u.hp - res.damage) };
-          if (u.uid === selectedUnit.uid) {
-            return {
-              ...u,
-              hp: Math.max(0, u.hp - res.counterDamage),
-              hasActed: true,
-              hasMoved: true,
-              spirit: Math.min(100, u.spirit + 25),
-            };
-          }
-          return u;
-        });
-        setUnits(nextUnits);
-        setUndoSnap(null);
-        setActionMode('move');
-        pushLog(res.summary);
-        checkBattleState(nextUnits, turn);
+        if (previewTargetUid === occupant.uid) {
+          // 2탭 확정!
+          executeConfirmedAttack(selectedUnit, occupant);
+        } else {
+          // 1탭 예측 HUD 오픈
+          audioEngine.playSfx('click');
+          setPreviewTargetUid(occupant.uid);
+        }
         return;
       }
 
       if (actionMode === 'stratagem') {
-        const def = STRATAGEMS.find((s) => s.id === activeStratagem)!;
-        if (selectedUnit.mp < def.mpCost) {
-          pushLog('기력(MP)이 부족합니다.');
-          return;
-        }
-        audioEngine.playSfx(activeStratagem === 'fire' ? 'fire' : activeStratagem === 'freeze' ? 'ice' : 'heal');
-        const res = applyStratagem(selectedUnit, occupant, activeStratagem, grid, state.equippedTreasures);
+        const stratRes = applyStratagem(
+          selectedUnit,
+          occupant,
+          activeStratagem,
+          grid,
+          state.equippedTreasures,
+          state.officerProgress,
+        );
+        addProjectile(
+          selectedUnit.x,
+          selectedUnit.y,
+          occupant.x,
+          occupant.y,
+          activeStratagem === 'fire' ? 'fire' : activeStratagem === 'freeze' ? 'ice' : 'heal',
+        );
+        audioEngine.playSfx(activeStratagem === 'fire' ? 'fire' : 'heal');
+        const { updatedUnit: expCaster, leveledUp } = grantUnitExp(
+          {
+            ...selectedUnit,
+            mp: Math.max(0, selectedUnit.mp - stratRes.mpCost),
+            hasActed: true,
+            spirit: Math.min(100, selectedUnit.spirit + 22),
+            isoFacing: vectorToIsoDirection(occupant.x - selectedUnit.x, occupant.y - selectedUnit.y),
+          },
+          stratRes.expGain,
+        );
         const nextUnits = units.map((u) => {
-          if (u.uid === occupant.uid) return res.updatedTarget;
-          if (u.uid === selectedUnit.uid) {
-            return {
-              ...u,
-              mp: u.mp - res.mpCost,
-              hasActed: true,
-              hasMoved: true,
-              spirit: Math.min(100, u.spirit + 22),
-            };
-          }
+          if (u.uid === occupant.uid) return stratRes.updatedTarget;
+          if (u.uid === selectedUnit.uid) return expCaster;
           return u;
         });
-        setGrid(res.nextGrid);
         setUnits(nextUnits);
+        setGrid(stratRes.nextGrid);
+        addPopup(
+          occupant.x,
+          occupant.y,
+          activeStratagem === 'heal'
+            ? `+${stratRes.amount.toLocaleString()}`
+            : activeStratagem === 'cheer'
+              ? '재행동!'
+              : `-${stratRes.amount.toLocaleString()}`,
+          activeStratagem === 'heal' ? '#7ef0a6' : '#ffad5c',
+        );
+        if (leveledUp) addPopup(selectedUnit.x, selectedUnit.y - 0.6, `LEVEL UP! Lv.${expCaster.level}`, '#ffe985', 1.2);
+        pushLog(stratRes.log);
         setUndoSnap(null);
         setActionMode('move');
-        pushLog(res.log);
         checkBattleState(nextUnits, turn);
         return;
       }
 
-      if (actionMode === 'ultimate' && selectedOfficer.ultimate) {
-        audioEngine.playSfx('drum');
-        setCutinOfficer({
+      if (actionMode === 'ultimate' && selectedOfficer?.ultimate) {
+        audioEngine.playSfx('fire');
+        setCutinData({
           officer: selectedOfficer,
-          targetX: x,
-          targetY: y,
+          targetX: occupant.x,
+          targetY: occupant.y,
           casterUid: selectedUnit.uid,
         });
         return;
       }
+
+      if (actionMode === 'dual' && activeDualInfo) {
+        const partner = units.find((u) => u.uid === activeDualInfo.partnerUid);
+        const partnerOff = partner ? OFFICER_MAP[partner.officerId] : undefined;
+        if (partner && partnerOff) {
+          audioEngine.playSfx('drum');
+          setCutinData({
+            officer: selectedOfficer,
+            partnerOfficer: partnerOff,
+            dualSkill: activeDualInfo.skill,
+            targetX: occupant.x,
+            targetY: occupant.y,
+            casterUid: selectedUnit.uid,
+            partnerUid: partner.uid,
+          });
+        }
+        return;
+      }
     }
 
-    // 2) 빈 칸으로 이동
-    if (selectedUnit && !occupant && actionMode === 'move' && reachableKeys.has(`${x},${y}`)) {
+    // 2) 이동 타일 클릭
+    if (selectedUnit && selectedUnit.side === 'ally' && !selectedUnit.hasMoved && actionMode === 'move' && reachableKeys.has(`${x},${y}`) && !occupant) {
       audioEngine.playSfx('click');
-      setUndoSnap({ uid: selectedUnit.uid, x: selectedUnit.x, y: selectedUnit.y });
-      setUnits((prev) =>
-        prev.map((u) => (u.uid === selectedUnit.uid ? { ...u, x, y, hasMoved: true } : u)),
+      setUndoSnap({ uid: selectedUnit.uid, x: selectedUnit.x, y: selectedUnit.y, isoFacing: selectedUnit.isoFacing });
+      const moveDir = vectorToIsoDirection(x - selectedUnit.x, y - selectedUnit.y);
+      moveAnimRef.current = {
+        uid: selectedUnit.uid,
+        fromX: selectedUnit.x,
+        fromY: selectedUnit.y,
+        toX: x,
+        toY: y,
+        startTime: performance.now(),
+        durationMs: 220,
+      };
+      const nextUnits = units.map((u) =>
+        u.uid === selectedUnit.uid ? { ...u, x, y, hasMoved: true, isoFacing: moveDir } : u,
       );
-      setActionMode('attack');
-      pushLog(`${OFFICER_MAP[selectedUnit.officerId].name}이(가) (${x + 1}, ${y + 1}) ${TERRAIN_META[grid[y][x]].name}으로 이동.`);
+      setUnits(nextUnits);
+      setPreviewTargetUid(null);
+      checkTileLoot(selectedUnit, x, y);
+      pushLog(`${OFFICER_MAP[selectedUnit.officerId].name} 부대가 (${x},${y}) ${TERRAIN_META[grid[y][x]].name} 고도 ${elevationGrid[y][x]}로 이동.`);
       return;
     }
 
-    // 3) 다른 유닛 선택
+    // 3) 유닛 선택
     if (occupant) {
       audioEngine.playSfx('click');
       setSelectedUid(occupant.uid);
-      setActionMode(occupant.side === 'ally' && !occupant.hasMoved ? 'move' : 'attack');
+      setPreviewTargetUid(null);
+      setActiveDualInfo(null);
+      setActionMode(occupant.side === 'ally' && !occupant.hasMoved ? 'move' : occupant.side === 'ally' && !occupant.hasActed ? 'attack' : 'move');
+    } else {
+      setPreviewTargetUid(null);
     }
   };
 
-  const handleCutinFinish = () => {
-    if (!cutinOfficer) return;
-    const caster = units.find((u) => u.uid === cutinOfficer.casterUid);
-    const { targetX, targetY } = cutinOfficer;
-    setCutinOfficer(null);
-    if (!caster) return;
-    const res = executeUltimateSkill(caster, targetX, targetY, units, grid);
-    setUnits(res.nextUnits);
-    setGrid(res.nextGrid);
-    setActionMode('move');
-    setUndoSnap(null);
-    pushLog(res.log);
-    checkBattleState(res.nextUnits, turn);
+  // Pointer 이벤트 (드래그 팬 vs 탭 구분)
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    dragRef.current = {
+      active: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      basePanX: cameraRef.current.panX,
+      basePanY: cameraRef.current.panY,
+      moved: false,
+    };
   };
 
-  const handleUndoMove = () => {
-    if (!undoSnap) return;
-    setUnits((prev) =>
-      prev.map((u) =>
-        u.uid === undoSnap.uid ? { ...u, x: undoSnap.x, y: undoSnap.y, hasMoved: false } : u,
-      ),
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!dragRef.current.active) return;
+    const dx = e.clientX - dragRef.current.startX;
+    const dy = e.clientY - dragRef.current.startY;
+    if (Math.hypot(dx, dy) > 6) {
+      dragRef.current.moved = true;
+      setCamera((c) => ({
+        ...c,
+        panX: dragRef.current.basePanX + dx,
+        panY: dragRef.current.basePanY + dy,
+      }));
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const wasDrag = dragRef.current.moved;
+    dragRef.current.active = false;
+    if (wasDrag) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const hit = isoScreenToGrid(
+      sx,
+      sy,
+      cameraRef.current,
+      rect.width,
+      rect.height,
+      grid[0].length,
+      grid.length,
+      elevationGrid,
     );
-    setActionMode('move');
-    setUndoSnap(null);
-    pushLog('이동을 취소했습니다.');
+    if (hit) {
+      handleTileTap(hit.x, hit.y);
+    }
   };
 
+  // 휴대 군수품 전장 사용
+  const handleUseConsumable = (id: ConsumableId) => {
+    if (!selectedUnit || selectedUnit.side !== 'ally' || selectedUnit.hasActed) return;
+    if ((state.consumables[id] ?? 0) <= 0) return;
+    audioEngine.playSfx('heal');
+    onConsumeBattleItem(id);
+
+    if (id === 'field_ration') {
+      setBattleFood((f) => f + 380);
+      addPopup(selectedUnit.x, selectedUnit.y, '군량 +380석!', '#a4f0a8', 1.1);
+      pushLog(`${selectedOfficer.name}, 비상군량 사용! 행군 군량 +380석 긴급 보급.`);
+      setActionMode('move');
+      return;
+    }
+
+    const nextUnits = units.map((u) => {
+      if (u.uid !== selectedUnit.uid) return u;
+      if (id === 'herb_pack') {
+        addPopup(u.x, u.y, '+1,500명', '#7ef0a6', 1.1);
+        pushLog(`${selectedOfficer.name}, 회복약초 복용! 실병력 +1,500명 회복.`);
+        return { ...u, hp: Math.min(u.maxHp, u.hp + 1500), hasActed: true };
+      }
+      if (id === 'clear_pill') {
+        const clean = { ...u.statuses };
+        delete clean.burning;
+        delete clean.frozen;
+        delete clean.confused;
+        delete clean.weakened;
+        addPopup(u.x, u.y, '정화 · MP+25', '#8ae5ff', 1.05);
+        pushLog(`${selectedOfficer.name}, 청심단 복용! 기력 +25 및 상태이상 정화.`);
+        return { ...u, mp: Math.min(u.maxMp, u.mp + 25), statuses: clean, hasActed: true };
+      }
+      // fire_oil
+      addPopup(u.x, u.y, '투지 +45!', '#ffd66b', 1.1);
+      pushLog(`${selectedOfficer.name}, 맹화유 고양! 투지 +45 · 사기 +12.`);
+      return { ...u, spirit: Math.min(100, u.spirit + 45), morale: Math.min(120, u.morale + 12), hasActed: true };
+    });
+    setUnits(nextUnits);
+    setUndoSnap(null);
+    setActionMode('move');
+  };
+
+  // 방향 전환 & 대기
+  const handleFaceAndWait = (dir: IsoDirection) => {
+    if (!selectedUnit || selectedUnit.side !== 'ally') return;
+    audioEngine.playSfx('click');
+    setUnits((prev) =>
+      prev.map((u) => (u.uid === selectedUnit.uid ? { ...u, isoFacing: dir, hasActed: true } : u)),
+    );
+    setUndoSnap(null);
+    setPreviewTargetUid(null);
+    setActionMode('move');
+    pushLog(`${selectedOfficer.name} 부대가 ${ISO_DIRECTION_LABEL[dir]} 방향 방어 태세로 대기합니다.`);
+  };
+
+  // 턴 종료 (행군 군량 차감 -> 적 증원 -> 기습 AI -> 턴 개시 효과)
   const handleEndTurn = () => {
+    if (phase !== 'playing') return;
     audioEngine.playSfx('drum');
     setUndoSnap(null);
-    const enemyStart = processTurnStartEffects(units, 'enemy', grid);
-    const aiRes = runEnemyTurnAll(enemyStart.nextUnits, grid, state.equippedTreasures, state.bonds);
-    const allyStart = processTurnStartEffects(aiRes.nextUnits, 'ally', aiRes.nextGrid);
+    setPreviewTargetUid(null);
+
+    const foodRes = consumeTurnFood(battleFood, units);
+    setBattleFood(foodRes.nextFood);
+    setFoodSpent((s) => s + foodRes.consumed);
+    pushLog(`행군 군량 -${foodRes.consumed}석 소모 (잔여 ${foodRes.nextFood.toLocaleString()}석).`);
+
+    const aiStart = processTurnStartEffects(units, 'enemy', grid, false);
+    const aiRes = runEnemyTurnAll(aiStart.nextUnits, grid, state.equippedTreasures, state.bonds, elevationGrid);
     const nextTurn = turn + 1;
-    setUnits(allyStart.nextUnits);
+
+    let mergedUnits = aiRes.nextUnits;
+    // 중반 적 증원 이벤트
+    const reinf = (stage.reinforcements ?? []).find((r) => r.turn === nextTurn);
+    if (reinf) {
+      const added: TacticalUnit[] = [];
+      reinf.spawns.forEach((sp, i) => {
+        if (mergedUnits.some((u) => u.x === sp.x && u.y === sp.y && u.hp > 0)) return;
+        const off = OFFICER_MAP[sp.officerId];
+        if (!off) return;
+        const maxTroops = 3400 + stage.chapter * 520;
+        added.push({
+          uid: `enemy_reinf_${nextTurn}_${i}_${off.id}`,
+          officerId: off.id,
+          side: 'enemy',
+          x: sp.x,
+          y: sp.y,
+          hp: maxTroops,
+          maxHp: maxTroops,
+          mp: Math.max(40, Math.round(off.stats.int * 0.85)),
+          maxMp: Math.max(40, Math.round(off.stats.int * 0.85)),
+          morale: 96,
+          spirit: 40,
+          hasMoved: false,
+          hasActed: false,
+          statuses: {},
+          facing: 'left',
+          isoFacing: 'SW',
+          level: Math.max(2, stage.chapter * 2),
+          exp: 0,
+          classTier: stage.chapter >= 4 ? 2 : 1,
+          rankId: 'zahao',
+        });
+      });
+      if (added.length > 0) {
+        mergedUnits = [...mergedUnits, ...added];
+        pushLog(`【적 증원 출현!】 ${added.map((a) => OFFICER_MAP[a.officerId]?.name).join('·')} 부대가 전장에 도착했습니다!`);
+      }
+    }
+
+    const allyStart = processTurnStartEffects(mergedUnits, 'ally', aiRes.nextGrid, foodRes.isStarving);
     setGrid(aiRes.nextGrid);
+    setUnits(allyStart.nextUnits);
     setTurn(nextTurn);
-    setLogs((prev) => [...allyStart.logs, ...aiRes.logs, `--- 제${nextTurn}턴 개시 ---`, ...prev].slice(0, 28));
+    const firstAliveAlly = allyStart.nextUnits.find((u) => u.side === 'ally' && u.hp > 0);
+    if (firstAliveAlly) {
+      setSelectedUid(firstAliveAlly.uid);
+      setActionMode('move');
+    }
+    [...allyStart.logs, ...aiRes.logs].slice(0, 6).forEach((l) => pushLog(l));
     checkBattleState(allyStart.nextUnits, nextTurn);
   };
 
-  const duelPair = state.faction === 'chu' ? stage.duelPairChu : stage.duelPairHan;
-  const debatePair = state.faction === 'chu' ? stage.debatePairChu : stage.debatePairHan;
+  // 오의 / 합체 오의 컷인 종료 처리
+  const handleCutinComplete = () => {
+    if (!cutinData) return;
+    const caster = units.find((u) => u.uid === cutinData.casterUid);
+    if (!caster) {
+      setCutinData(null);
+      return;
+    }
+
+    let res: { nextUnits: TacticalUnit[]; nextGrid: TerrainType[][]; log: string };
+    if (cutinData.dualSkill && cutinData.partnerUid) {
+      const partner = units.find((u) => u.uid === cutinData.partnerUid)!;
+      res = executeDualBondSkill(
+        caster,
+        partner,
+        cutinData.dualSkill,
+        cutinData.targetX,
+        cutinData.targetY,
+        units,
+        grid,
+      );
+      addPopup(cutinData.targetX, cutinData.targetY, `連環 -${cutinData.dualSkill.powerTroops.toLocaleString()}`, '#ffe875', 1.35);
+    } else {
+      res = executeUltimateSkill(caster, cutinData.targetX, cutinData.targetY, units, grid);
+      addPopup(cutinData.targetX, cutinData.targetY, '奧義 炸裂!', '#ffdf75', 1.3);
+    }
+
+    setUnits(res.nextUnits);
+    setGrid(res.nextGrid);
+    pushLog(res.log);
+    setCutinData(null);
+    setActiveDualInfo(null);
+    setActionMode('move');
+    checkBattleState(res.nextUnits, turn);
+  };
+
+  // 인접 단기접전 결과 처리 (승리 시 100% 생포!)
+  const handleDuelFinish = (res: 'ally' | 'enemy' | 'draw') => {
+    if (!activeDuel) return;
+    const allyUnit = units.find((u) => u.uid === activeDuel.allyUid);
+    const enemyUnit = units.find((u) => u.uid === activeDuel.enemyUid);
+    setActiveDuel(null);
+    if (!allyUnit || !enemyUnit) return;
+
+    const eOff = OFFICER_MAP[enemyUnit.officerId];
+    const isMonarch = enemyUnit.officerId === 'xiangyu' || enemyUnit.officerId === 'liubang';
+
+    let nextUnits = units;
+    if (res === 'ally') {
+      const { updatedUnit: expAlly } = grantUnitExp(
+        { ...allyUnit, morale: Math.min(120, allyUnit.morale + 15), spirit: Math.min(100, allyUnit.spirit + 35), hasActed: true },
+        65,
+      );
+      nextUnits = units.map((u) => {
+        if (u.uid === enemyUnit.uid) return { ...u, hp: 0 };
+        if (u.uid === allyUnit.uid) return expAlly;
+        return u;
+      });
+      if (!isMonarch) {
+        setCapturedOfficerIds((prev) => (prev.includes(eOff.id) ? prev : [...prev, eOff.id]));
+      }
+      addPopup(enemyUnit.x, enemyUnit.y, isMonarch ? '격파!' : '생포!!', '#ffe57a', 1.3);
+      pushLog(`단기접전 완승! ${eOff.name} 부대 궤멸 (+65 EXP${isMonarch ? '' : ' · 100% 생포 성공!'})`);
+    } else if (res === 'enemy') {
+      nextUnits = units.map((u) =>
+        u.uid === allyUnit.uid ? { ...u, hp: Math.max(400, Math.round(u.hp * 0.5)), morale: Math.max(30, u.morale - 15), hasActed: true } : u,
+      );
+      pushLog(`단기접전 패배… ${OFFICER_MAP[allyUnit.officerId].name} 부대가 병력 절반 손실.`);
+    } else {
+      nextUnits = units.map((u) => (u.uid === allyUnit.uid ? { ...u, hasActed: true } : u));
+      pushLog('단기접전이 무승부로 마무리되었습니다.');
+    }
+    setUnits(nextUnits);
+    checkBattleState(nextUnits, turn);
+  };
+
+  // 인접 전장 회유(설전) 결과 처리
+  const handlePersuadeFinish = (res: 'ally' | 'enemy' | 'draw') => {
+    if (!activeDebate) return;
+    const allyUnit = units.find((u) => u.uid === activeDebate.allyUid);
+    const enemyUnit = units.find((u) => u.uid === activeDebate.enemyUid);
+    setActiveDebate(null);
+    if (!allyUnit || !enemyUnit) return;
+
+    const eOff = OFFICER_MAP[enemyUnit.officerId];
+    let nextUnits = units;
+    if (res === 'ally') {
+      const { updatedUnit: expAlly } = grantUnitExp({ ...allyUnit, hasActed: true }, 55);
+      nextUnits = units.map((u) => {
+        if (u.uid === enemyUnit.uid) return { ...u, hp: 0 };
+        if (u.uid === allyUnit.uid) return expAlly;
+        return u;
+      });
+      setCapturedOfficerIds((prev) => (prev.includes(eOff.id) ? prev : [...prev, eOff.id]));
+      addPopup(enemyUnit.x, enemyUnit.y, '전장 투항!', '#8ef0ab', 1.25);
+      pushLog(`전장 회유 성공! ${eOff.name} 부대가 무기를 내려놓고 투항했습니다! (+55 EXP)`);
+    } else {
+      nextUnits = units.map((u) => (u.uid === allyUnit.uid ? { ...u, hasActed: true } : u));
+      pushLog(`${eOff.name}이(가) 회유에 응하지 않았습니다.`);
+    }
+    setUnits(nextUnits);
+    checkBattleState(nextUnits, turn);
+  };
+
+  // 전장 결산 페이로드 생성
+  const emitVictorySummary = () => {
+    const featTurns = stage.isTraining ? 6 : 8;
+    const featAchieved = turn <= featTurns;
+    onBattleEnd({
+      victory: true,
+      isTraining: Boolean(stage.isTraining),
+      turns: turn,
+      featAchieved,
+      foodSpent,
+      foodLooted,
+      goldLooted,
+      lootedConsumables,
+      lootedEquipmentIds,
+      capturedOfficerIds,
+      survivingUnits: units
+        .filter((u) => u.side === 'ally')
+        .map((u) => ({
+          officerId: u.officerId,
+          troops: Math.max(0, u.hp),
+          level: u.level,
+          exp: u.exp,
+        })),
+    });
+  };
+
+  // 개전 / 종전 스크립트 씬
+  if (phase === 'intro' || phase === 'outro') {
+    const script = phase === 'intro' ? introScript : outroScript;
+    const idx = phase === 'intro' ? introIdx : outroIdx;
+    const line = script[idx] ?? script[0];
+    const speaker = OFFICER_MAP[line.speakerId] ?? selectedOfficer;
+    const isLast = idx >= script.length - 1;
+
+    return (
+      <main className="dialogue-stage" style={{ backgroundImage: `url('./assets/bg/duel_arena.webp')`, flex: 1 }}>
+        <div className="dialogue-character-layer">
+          <div style={{ width: 'min(480px, 84vw)', height: '72vh' }}>
+            <FullBodyStage officer={speaker} />
+          </div>
+        </div>
+        <div className="dialogue-box">
+          <div className="dialogue-speaker">
+            <span className="seal-stamp">{phase === 'intro' ? '開戰' : '勝戰'}</span>
+            {stage.title} · {speaker.name}
+          </div>
+          <p className="dialogue-text">“{line.text}”</p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <span style={{ fontSize: '0.78rem', color: '#c2b296' }}>
+              승리 조건: {stage.victoryDesc} · 보물상자 {(stage.chests ?? []).length}개
+            </span>
+            <button
+              id={phase === 'intro' ? 'btn-battle-intro-next' : 'btn-battle-outro-finish'}
+              type="button"
+              className="btn-koei btn-koei-primary"
+              onClick={() => {
+                audioEngine.playSfx('click');
+                if (!isLast) {
+                  if (phase === 'intro') setIntroIdx(idx + 1);
+                  else setOutroIdx(idx + 1);
+                } else if (phase === 'intro') {
+                  setPhase('playing');
+                } else {
+                  emitVictorySummary();
+                }
+              }}
+            >
+              {!isLast ? '다음 대사' : phase === 'intro' ? '2.5D 전장 개시' : '군막 결산 · 포로 인계'}
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  if (phase === 'defeat') {
+    return (
+      <main className="dialogue-stage" style={{ backgroundImage: `url('./assets/bg/council_hall.webp')`, flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+        <div className="koei-frame" style={{ padding: 28, textAlign: 'center', maxWidth: 460 }}>
+          <h2 style={{ fontFamily: 'var(--font-serif)', color: '#ff8a75', margin: '0 0 8px' }}>전선 붕괴 · 재정비 필요</h2>
+          <p style={{ color: '#cfc0a6', lineHeight: 1.6 }}>
+            전투에 패배하거나 제한 턴을 초과했습니다. 군막 본영으로 물러나 병력 충원과 장비 단조 후 재도전하십시오.
+          </p>
+          <button type="button" className="btn-koei btn-koei-primary" onClick={onRetreatToCouncil}>
+            군막 본영으로 후퇴
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  const selClassTitle = selectedUnit
+    ? getPromotedClassTitle(selectedOfficer.unitClass, selectedUnit.classTier)
+    : getPromotedClassTitle(selectedOfficer.unitClass, 1);
 
   return (
     <main className="battle-layout">
-      {/* 좌측 12x10 격자 전장 */}
+      {/* 좌측: 2.5D 쿼터뷰 Canvas 전장 영역 */}
       <section className="koei-frame battle-board-wrap">
         <div className="battle-hud-strip">
-          <strong style={{ fontFamily: 'var(--font-serif)', color: '#ebd08c', fontSize: '0.96rem' }}>
-            {stage.title} · 제 {turn} / {stage.maxTurns} 턴
-          </strong>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {duelPair && !duelUsed && (
-              <button
-                type="button"
-                className="btn-koei btn-koei-sm btn-koei-primary"
-                onClick={() => setActiveDuel(duelPair)}
-              >
-                <Swords size={13} /> 일기토 신청
-              </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <strong style={{ fontFamily: 'var(--font-serif)', color: '#ebd08c' }}>
+              {stage.title} · 제 {turn}/{stage.maxTurns} 턴
+            </strong>
+            <span className={`food-hud-pill ${isStarving ? 'starving' : ''}`}>
+              <Wheat size={13} /> 군량 {battleFood.toLocaleString()}석 (턴당 -{estTurnFoodCost})
+              {isStarving ? ' · 기아!' : ''}
+            </span>
+            {capturedOfficerIds.length > 0 && (
+              <span className="capture-hud-pill">생포 {capturedOfficerIds.length}명</span>
             )}
-            {debatePair && !debateUsed && (
-              <button
-                type="button"
-                className="btn-koei btn-koei-sm btn-koei-jade"
-                onClick={() => setActiveDebate(debatePair)}
-              >
-                <MessageSquareQuote size={13} /> 전장 설전
-              </button>
-            )}
-            <button type="button" className="btn-koei btn-koei-sm" onClick={handleEndTurn}>
+          </div>
+
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn-koei btn-koei-sm"
+              aria-label="축소"
+              onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.5, Number((c.zoom - 0.14).toFixed(2))) }))}
+            >
+              <ZoomOut size={13} />
+            </button>
+            <button
+              type="button"
+              className="btn-koei btn-koei-sm"
+              aria-label="확대"
+              onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(1.45, Number((c.zoom + 0.14).toFixed(2))) }))}
+            >
+              <ZoomIn size={13} />
+            </button>
+            <button
+              type="button"
+              className="btn-koei btn-koei-sm"
+              onClick={() => setCamera({ panX: 0, panY: 0, zoom: window.innerWidth < 640 ? 0.64 : 0.94 })}
+            >
+              <Compass size={13} /> 중앙
+            </button>
+            <button
+              type="button"
+              className={`btn-koei btn-koei-sm ${showThreat ? 'btn-koei-primary' : ''}`}
+              onClick={() => setShowThreat((v) => !v)}
+            >
+              <Eye size={13} /> 위협
+            </button>
+            <button
+              type="button"
+              className={`btn-koei btn-koei-sm ${state.fastCombat ? 'btn-koei-jade' : ''}`}
+              onClick={onToggleFastCombat}
+            >
+              <FastForward size={13} /> {state.fastCombat ? '단축ON' : '일반'}
+            </button>
+            <button id="btn-end-turn" type="button" className="btn-koei btn-koei-sm btn-koei-primary" onClick={handleEndTurn}>
               <SkipForward size={13} /> 턴 종료
             </button>
             <button type="button" className="btn-koei btn-koei-sm" onClick={onRetreatToCouncil}>
-              <Flag size={13} /> 회군
+              <Flag size={13} /> 후퇴
             </button>
           </div>
         </div>
 
-        <div className="mobile-scroll-hint">
-          ↔ 전장을 좌우로 밀어 전체 지형 확인 · 타일 터치로 이동/공격
-        </div>
-        <div className="tactical-grid">
-          {grid.map((row, y) =>
-            row.map((terrain, x) => {
-              const occ = units.find((u) => u.hp > 0 && u.x === x && u.y === y);
-              const isReach = reachableKeys.has(`${x},${y}`);
-              const isAtk = occ ? attackableUids.has(occ.uid) : false;
-              const isSel = occ ? occ.uid === selectedUid : false;
+        {/* 출진 부대 빠른 선택 바 (모바일·아이폰 1탭 지휘 편의) */}
+        <div className="squad-quick-bar" aria-label="출진 부대 빠른 선택">
+          {units
+            .filter((u) => u.side === 'ally' && u.hp > 0)
+            .map((u) => {
+              const off = OFFICER_MAP[u.officerId];
+              if (!off) return null;
+              const isActive = u.uid === selectedUid;
               return (
-                <div
-                  key={`${x}_${y}`}
-                  className={`tactical-cell terrain-${terrain} ${isReach ? 'reachable' : ''} ${isAtk ? 'attackable' : ''} ${isSel ? 'selected-cell' : ''}`}
-                  onClick={() => handleCellClick(x, y)}
-                  title={`(${x + 1},${y + 1}) ${TERRAIN_META[terrain].name} 방어 +${TERRAIN_META[terrain].defBonus}%`}
+                <button
+                  key={u.uid}
+                  id={`squad-chip-${u.officerId}`}
+                  type="button"
+                  className={`squad-chip ${isActive ? 'active' : ''} ${u.hasActed ? 'done' : ''}`}
+                  onClick={() => {
+                    audioEngine.playSfx('click');
+                    setSelectedUid(u.uid);
+                    setPreviewTargetUid(null);
+                    setActiveDualInfo(null);
+                    setActionMode(!u.hasMoved ? 'move' : !u.hasActed ? 'attack' : 'move');
+                  }}
                 >
-                  <span className="terrain-glyph">{TERRAIN_META[terrain].glyph}</span>
-                  {occ && (
-                    <div
-                      className={`unit-token ${occ.side} ${occ.hasActed ? 'done' : ''}`}
-                    >
-                      <img src={OFFICER_MAP[occ.officerId].bustUrl} alt={OFFICER_MAP[occ.officerId].name} />
-                      <div className="unit-hp-bar">
-                        <div
-                          className={occ.side === 'ally' ? 'unit-hp-fill-ally' : 'unit-hp-fill-enemy'}
-                          style={{ width: `${(occ.hp / occ.maxHp) * 100}%` }}
-                        />
-                      </div>
-                      {Object.keys(occ.statuses).length > 0 && (
-                        <span className="unit-status-badge">
-                          {STATUS_KO[Object.keys(occ.statuses)[0]] ?? '!' }
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
+                  <img src={off.bustUrl} alt={off.name} />
+                  <span className="squad-chip-meta">
+                    <strong>{off.name}</strong>
+                    <small>{u.hp.toLocaleString()}명{u.hasActed ? ' · 완료' : ''}</small>
+                  </span>
+                </button>
               );
-            }),
+            })}
+        </div>
+
+        {/* 2.5D Isometric Canvas */}
+        <div ref={wrapRef} className="iso-battlefield-wrap">
+          <canvas
+            ref={canvasRef}
+            id="iso-battle-canvas"
+            className="iso-battle-canvas"
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={() => {
+              dragRef.current.active = false;
+            }}
+          />
+
+          {/* 사전 교전 예측 HUD (1탭 프리뷰 -> 2탭 확정) */}
+          {combatPreview && selectedUnit && (
+            <div className="combat-preview-card koei-frame" id="combat-preview-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <strong style={{ fontFamily: 'var(--font-serif)', color: '#fff3d1', fontSize: '0.96rem' }}>
+                  교전 예측 · {ANGLE_LABEL[combatPreview.angle]}
+                </strong>
+                <span className={`angle-tag angle-${combatPreview.angle}`}>
+                  ×{combatPreview.angleMult.toFixed(2)}
+                </span>
+              </div>
+              <div className="preview-stats-grid">
+                <span>예상 피해: <strong style={{ color: '#ff8a75' }}>-{combatPreview.expectedDamage.toLocaleString()}명</strong></span>
+                <span>적 반격: <strong style={{ color: combatPreview.canCounter ? '#ffc280' : '#7ef0a6' }}>
+                  {combatPreview.canCounter ? `-${combatPreview.expectedCounter.toLocaleString()}명` : '반격 봉쇄'}
+                </strong></span>
+                <span>고지대: <strong>{combatPreview.elevationDiff > 0 ? `+${combatPreview.elevationDiff * 8}%` : combatPreview.elevationDiff < 0 ? `${combatPreview.elevationDiff * 6}%` : '평지'}</strong></span>
+                <span>치명타: <strong>{Math.round(combatPreview.critChance * 100)}%</strong></span>
+                <span>획득 EXP: <strong>+{combatPreview.expectedExp}</strong></span>
+                <span>생포율: <strong>{combatPreview.captureChance > 0 ? `${Math.round(combatPreview.captureChance * 100)}%` : '-'}</strong></span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                <button
+                  id="btn-confirm-attack"
+                  type="button"
+                  className="btn-koei btn-koei-sm btn-koei-primary"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    const target = units.find((u) => u.uid === combatPreview.defenderUid);
+                    if (target) executeConfirmedAttack(selectedUnit, target);
+                  }}
+                >
+                  <Swords size={13} /> 교전 확정
+                </button>
+                <button type="button" className="btn-koei btn-koei-sm" onClick={() => setPreviewTargetUid(null)}>
+                  취소
+                </button>
+              </div>
+            </div>
           )}
         </div>
 
-        <div style={{ marginTop: 8, fontSize: '0.76rem', color: '#c2b296', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
-          <span>승리: {stage.victoryDesc}</span>
-          <span>특무: {stage.feat.title} ({stage.feat.description})</span>
-        </div>
-
         <div className="battle-log-box">
-          {logs.slice(0, 8).map((l, i) => (
+          {logs.slice(0, 5).map((l, i) => (
             <div key={i}>• {l}</div>
           ))}
         </div>
       </section>
 
-      {/* 우측 전신 지휘관 전술 패널 */}
+      {/* 우측(모바일 하단): 전신 지휘관 · 전술 명령 패널 */}
       <aside className="koei-frame battle-commander-panel">
         <div className="commander-portrait-box">
           <FullBodyStage officer={selectedOfficer} />
         </div>
+
         <div className="commander-controls">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
             <strong style={{ fontFamily: 'var(--font-serif)', fontSize: '1.12rem', color: '#fff3d1' }}>
               {selectedOfficer.name}
             </strong>
-            <span className={`faction-badge faction-${selectedUnit?.side === 'enemy' ? 'chu' : state.faction}`}>
-              {UNIT_CLASS_LABELS[selectedOfficer.unitClass]}
+            <span style={{ fontSize: '0.75rem', color: '#ebd08c' }}>
+              Lv.{selectedUnit?.level ?? 1} · {selClassTitle}
             </span>
           </div>
+
           {selectedUnit ? (
             <>
-              <div style={{ fontSize: '0.8rem', color: '#d8c8aa', display: 'flex', justifyContent: 'space-between' }}>
-                <span>병력 {selectedUnit.hp}/{selectedUnit.maxHp}</span>
-                <span>기력 {selectedUnit.mp}/{selectedUnit.maxMp}</span>
-                <span>투지 {selectedUnit.spirit}</span>
-              </div>
-              <div style={{ fontSize: '0.76rem', color: '#c2b296' }}>
-                특기: {selectedOfficer.traitName} · 사기 {selectedUnit.morale}
+              <div style={{ fontSize: '0.77rem', color: '#d4c4a4', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '2px 8px' }}>
+                <span>병력: <strong style={{ color: '#85e0a3' }}>{selectedUnit.hp.toLocaleString()}/{selectedUnit.maxHp.toLocaleString()}</strong></span>
+                <span>EXP: <strong>{selectedUnit.exp}/100</strong></span>
+                <span>기력: <strong>{selectedUnit.mp}/{selectedUnit.maxMp}</strong></span>
+                <span>투지: <strong style={{ color: selectedUnit.spirit >= 100 ? '#ffdf70' : '#ebd08c' }}>{selectedUnit.spirit}/100</strong></span>
+                <span>사기: <strong>{selectedUnit.morale}</strong></span>
+                <span>시선: <strong>{ISO_DIRECTION_LABEL[selectedUnit.isoFacing]}</strong></span>
               </div>
 
               {selectedUnit.side === 'ally' && (
@@ -397,17 +1285,21 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
                       type="button"
                       className={`btn-koei btn-koei-sm ${actionMode === 'move' ? 'btn-koei-jade' : ''}`}
                       disabled={selectedUnit.hasMoved}
-                      onClick={() => setActionMode('move')}
+                      onClick={() => {
+                        setPreviewTargetUid(null);
+                        setActionMode('move');
+                      }}
                     >
                       이동
                     </button>
                     <button
+                      id="btn-mode-attack"
                       type="button"
                       className={`btn-koei btn-koei-sm ${actionMode === 'attack' ? 'btn-koei-primary' : ''}`}
                       disabled={selectedUnit.hasActed}
                       onClick={() => setActionMode('attack')}
                     >
-                      <Swords size={13} /> 공격
+                      <Crosshair size={13} /> 공격
                     </button>
                     <button
                       type="button"
@@ -420,207 +1312,217 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
                     <button
                       type="button"
                       className={`btn-koei btn-koei-sm ${actionMode === 'ultimate' ? 'btn-koei-primary' : ''}`}
-                      disabled={!selectedOfficer.ultimate || selectedUnit.spirit < 100 || selectedUnit.hasActed}
+                      disabled={selectedUnit.hasActed || !selectedOfficer.ultimate || selectedUnit.spirit < 100}
                       onClick={() => setActionMode('ultimate')}
                     >
                       <Sparkles size={13} /> 오의
                     </button>
+                    <button
+                      type="button"
+                      className={`btn-koei btn-koei-sm ${actionMode === 'item' ? 'btn-koei-jade' : ''}`}
+                      disabled={selectedUnit.hasActed}
+                      onClick={() => setActionMode('item')}
+                    >
+                      <Package size={13} /> 군수품
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-koei btn-koei-sm ${actionMode === 'face' ? 'btn-koei-primary' : ''}`}
+                      onClick={() => setActionMode('face')}
+                    >
+                      <Compass size={13} /> 방향·대기
+                    </button>
+                    {undoSnap && undoSnap.uid === selectedUnit.uid && (
+                      <button
+                        type="button"
+                        className="btn-koei btn-koei-sm"
+                        style={{ gridColumn: '1 / -1' }}
+                        onClick={() => {
+                          setUnits((prev) =>
+                            prev.map((u) =>
+                              u.uid === undoSnap.uid
+                                ? { ...u, x: undoSnap.x, y: undoSnap.y, isoFacing: undoSnap.isoFacing, hasMoved: false }
+                                : u,
+                            ),
+                          );
+                          setUndoSnap(null);
+                          setActionMode('move');
+                        }}
+                      >
+                        <Undo2 size={13} /> 이동 취소
+                      </button>
+                    )}
                   </div>
 
-                  {actionMode === 'stratagem' && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                      {STRATAGEMS.map((st) => (
+                  {/* 인접 전용 컨텍스트 명령 (단기접전 · 전장 회유 · 2인 합체 오의) */}
+                  {(adjacentDuelTargets.length > 0 || adjacentPersuadeTargets.length > 0 || availableDualSkills.length > 0) && (
+                    <div className="adjacent-actions-box">
+                      {adjacentDuelTargets.map((enemy) => (
                         <button
-                          key={st.id}
+                          key={`duel_${enemy.uid}`}
+                          id="btn-adjacent-duel"
                           type="button"
-                          className={`filter-chip ${activeStratagem === st.id ? 'active' : ''}`}
-                          onClick={() => setActiveStratagem(st.id)}
-                          title={st.description}
+                          className="btn-koei btn-koei-sm btn-koei-primary"
+                          style={{ width: '100%' }}
+                          onClick={() => setActiveDuel({ allyUid: selectedUnit.uid, enemyUid: enemy.uid })}
                         >
-                          {st.name}({st.mpCost})
+                          <Swords size={13} /> 단기접전: {OFFICER_MAP[enemy.officerId]?.name} (승리 시 생포!)
+                        </button>
+                      ))}
+                      {adjacentPersuadeTargets.map((enemy) => (
+                        <button
+                          key={`persuade_${enemy.uid}`}
+                          id="btn-adjacent-persuade"
+                          type="button"
+                          className="btn-koei btn-koei-sm btn-koei-jade"
+                          style={{ width: '100%' }}
+                          onClick={() => setActiveDebate({ allyUid: selectedUnit.uid, enemyUid: enemy.uid })}
+                        >
+                          <MessageSquareQuote size={13} /> 전장 회유: {OFFICER_MAP[enemy.officerId]?.name}
+                        </button>
+                      ))}
+                      {availableDualSkills.map(({ skill, partner }) => (
+                        <button
+                          key={skill.id}
+                          id="btn-dual-ultimate"
+                          type="button"
+                          className="btn-koei btn-koei-sm btn-koei-primary"
+                          style={{ width: '100%' }}
+                          onClick={() => {
+                            setActiveDualInfo({ skill, partnerUid: partner.uid });
+                            setActionMode('dual');
+                            pushLog(`합체 오의 「${skill.name}」 표적 타일을 선택하세요!`);
+                          }}
+                        >
+                          <Sparkles size={13} /> 합체 오의: {skill.name}
                         </button>
                       ))}
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    <button
-                      type="button"
-                      className="btn-koei btn-koei-sm"
-                      style={{ flex: 1 }}
-                      disabled={!undoSnap}
-                      onClick={handleUndoMove}
-                    >
-                      <Undo2 size={13} /> 이동 취소
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-koei btn-koei-sm"
-                      style={{ flex: 1 }}
-                      disabled={selectedUnit.hasActed}
-                      onClick={() => {
-                        setUnits((prev) =>
-                          prev.map((u) => (u.uid === selectedUnit.uid ? { ...u, hasActed: true, hasMoved: true, spirit: Math.min(100, u.spirit + 15) } : u)),
-                        );
-                        setUndoSnap(null);
-                      }}
-                    >
-                      대기(투지+15)
-                    </button>
-                  </div>
+                  {/* 책략 선택 서브 패널 */}
+                  {actionMode === 'stratagem' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {STRATAGEMS.map((s) => (
+                        <button
+                          key={s.id}
+                          type="button"
+                          className={`filter-chip ${activeStratagem === s.id ? 'active' : ''}`}
+                          style={{ textAlign: 'left', padding: '5px 8px' }}
+                          disabled={selectedUnit.mp < s.mpCost}
+                          onClick={() => setActiveStratagem(s.id)}
+                        >
+                          {s.name} (MP {s.mpCost}) — {s.description}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 휴대 군수품 가방 */}
+                  {actionMode === 'item' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {CONSUMABLE_DEFS.filter((c) => c.inBattleUsable).map((c) => (
+                        <button
+                          key={c.id}
+                          type="button"
+                          className="btn-koei btn-koei-sm"
+                          style={{ justifyContent: 'space-between' }}
+                          disabled={(state.consumables[c.id] ?? 0) <= 0}
+                          onClick={() => handleUseConsumable(c.id)}
+                        >
+                          <span>{c.name}</span>
+                          <span>×{state.consumables[c.id] ?? 0}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* 4방향 방어 시선 패드 */}
+                  {actionMode === 'face' && (
+                    <div className="facing-pad">
+                      {(['NW', 'NE', 'SW', 'SE'] as IsoDirection[]).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          className={`btn-koei btn-koei-sm ${selectedUnit.isoFacing === d ? 'btn-koei-primary' : ''}`}
+                          onClick={() => handleFaceAndWait(d)}
+                        >
+                          {d}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </>
               )}
             </>
           ) : (
-            <p style={{ fontSize: '0.82rem', color: '#c2b296', margin: 0 }}>
-              좌측 전장의 아군 부대를 클릭하여 이동, 공격, 책략, 전신 오의를 지휘하십시오.
+            <p style={{ margin: '4px 0', fontSize: '0.82rem', color: '#c2b296', lineHeight: 1.55 }}>
+              2.5D 전장의 아군 메달리온을 탭해 이동·공격·방향 전환을 지시하십시오.
+              <br />
+              드래그로 카메라를 이동하고, 적의 측면·배후를 치면 큰 피해와 반격 봉쇄 효과를 얻습니다!
             </p>
           )}
         </div>
       </aside>
 
-      {/* 개전 회화 오버레이 */}
-      {phase === 'intro' && (
-        <div className="modal-backdrop">
-          <div className="modal-shell koei-frame" style={{ maxWidth: 880 }}>
-            <div className="dialogue-stage" style={{ minHeight: 460, backgroundImage: `url('./assets/bg/duel_arena.webp')` }}>
-              <div className="dialogue-character-layer">
-                <div style={{ width: 'min(52vw, 390px)', height: '100%' }}>
-                  <FullBodyStage officer={OFFICER_MAP[introScript[introIdx].speakerId]} hideMist />
-                </div>
-              </div>
-              <div className="dialogue-box">
-                <div className="dialogue-speaker">
-                  <span className="seal-stamp">開戰</span>
-                  {OFFICER_MAP[introScript[introIdx].speakerId].name}
-                </div>
-                <p className="dialogue-text">“{introScript[introIdx].text}”</p>
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <button
-                    id="btn-intro-next"
-                    type="button"
-                    className="btn-koei btn-koei-primary"
-                    onClick={() => {
-                      if (introIdx + 1 < introScript.length) setIntroIdx(introIdx + 1);
-                      else setPhase('playing');
-                    }}
-                  >
-                    {introIdx + 1 < introScript.length ? '다음 대사' : '전투 개시!'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 종전 회화 및 결산 오버레이 */}
-      {phase === 'outro' && (
-        <div className="modal-backdrop">
-          <div className="modal-shell koei-frame" style={{ maxWidth: 880 }}>
-            <div className="dialogue-stage" style={{ minHeight: 460, backgroundImage: `url('./assets/bg/council_hall.webp')` }}>
-              <div className="dialogue-character-layer">
-                <div style={{ width: 'min(52vw, 390px)', height: '100%' }}>
-                  <FullBodyStage officer={OFFICER_MAP[outroScript[outroIdx].speakerId]} hideMist />
-                </div>
-              </div>
-              <div className="dialogue-box">
-                <div className="dialogue-speaker">
-                  <span className="seal-stamp">勝戰</span>
-                  {OFFICER_MAP[outroScript[outroIdx].speakerId].name}
-                </div>
-                <p className="dialogue-text">“{outroScript[outroIdx].text}”</p>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ color: '#ebd08c', fontSize: '0.86rem' }}>
-                    {turn <= 8 ? `특무 달성! (${stage.feat.title})` : `클리어 턴: ${turn}턴`}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-koei btn-koei-primary"
-                    onClick={() => {
-                      if (outroIdx + 1 < outroScript.length) setOutroIdx(outroIdx + 1);
-                      else onBattleEnd(true, turn, turn <= 9);
-                    }}
-                  >
-                    {outroIdx + 1 < outroScript.length ? '다음' : '결산 및 다음 전역으로'}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 패배 오버레이 */}
-      {phase === 'defeat' && (
-        <div className="modal-backdrop">
-          <div className="modal-shell koei-frame" style={{ maxWidth: 520, padding: 28, textAlign: 'center' }}>
-            <h2 style={{ fontFamily: 'var(--font-serif)', color: '#e67867', margin: '0 0 12px' }}>전열이 붕괴되었습니다</h2>
-            <p style={{ color: '#d5c4a1' }}>정청으로 회군하여 내정과 병력을 재정비한 뒤 다시 도전하십시오.</p>
-            <button type="button" className="btn-koei btn-koei-primary" onClick={onRetreatToCouncil}>
-              정청으로 회군
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 오의 컷인 */}
-      {cutinOfficer && (
-        <UltimateCutinOverlay officer={cutinOfficer.officer} onComplete={handleCutinFinish} />
-      )}
-
-      {/* 일기토 모달 */}
-      {activeDuel && (
-        <DuelModal
-          allyId={activeDuel[0]}
-          enemyId={activeDuel[1]}
-          equippedTreasures={state.equippedTreasures}
-          onFinish={(res) => {
-            const enemyId = activeDuel[1];
-            setActiveDuel(null);
-            setDuelUsed(true);
-            if (res === 'ally') {
-              setUnits((prev) =>
-                prev.map((u) =>
-                  u.officerId === enemyId && u.side === 'enemy'
-                    ? { ...u, hp: Math.max(10, Math.round(u.hp * 0.5)), morale: Math.max(30, u.morale - 25) }
-                    : u,
-                ),
-              );
-              pushLog(`일기토 승리! ${OFFICER_MAP[enemyId].name} 부대의 병력과 사기가 반감되었습니다!`);
-            } else {
-              pushLog('일기토가 종료되어 본진으로 복귀했습니다.');
-            }
-          }}
+      {/* 2.5D 부대 격돌 디오라마 오버레이 */}
+      {pendingClash && (
+        <BattleClashOverlay
+          attacker={pendingClash.attacker}
+          defender={pendingClash.defender}
+          attackerSide={pendingClash.attackerSide}
+          attackerTroopsBefore={pendingClash.attackerTroopsBefore}
+          defenderTroopsBefore={pendingClash.defenderTroopsBefore}
+          damage={pendingClash.damage}
+          counterDamage={pendingClash.counterDamage}
+          angle={pendingClash.angle}
+          isCritical={pendingClash.isCritical}
+          fastCombat={state.fastCombat}
+          onToggleFastCombat={onToggleFastCombat}
+          onComplete={pendingClash.onDone}
         />
       )}
 
-      {/* 전장 설전 모달 */}
-      {activeDebate && (
-        <DebateModal
-          allyId={activeDebate[0]}
-          enemyId={activeDebate[1]}
-          purpose="battle"
-          equippedTreasures={state.equippedTreasures}
-          onFinish={(res) => {
-            const enemyId = activeDebate[1];
-            setActiveDebate(null);
-            setDebateUsed(true);
-            if (res === 'ally') {
-              setUnits((prev) =>
-                prev.map((u) =>
-                  u.side === 'enemy' && u.officerId === enemyId
-                    ? { ...u, statuses: { ...u.statuses, confused: 2 }, morale: Math.max(25, u.morale - 22) }
-                    : u,
-                ),
-              );
-              pushLog(`전장 설전 승리! ${OFFICER_MAP[enemyId].name} 부대가 큰 혼란에 빠졌습니다!`);
-            } else {
-              pushLog('설전을 마치고 전열로 복귀했습니다.');
-            }
-          }}
+      {/* 단독/2인 합체 오의 컷인 */}
+      {cutinData && (
+        <UltimateCutinOverlay
+          officer={cutinData.officer}
+          partnerOfficer={cutinData.partnerOfficer}
+          dualSkill={cutinData.dualSkill}
+          onComplete={handleCutinComplete}
         />
       )}
+
+      {/* 인접 단기접전 모달 */}
+      {activeDuel && (() => {
+        const a = units.find((u) => u.uid === activeDuel.allyUid);
+        const e = units.find((u) => u.uid === activeDuel.enemyUid);
+        if (!a || !e) return null;
+        return (
+          <DuelModal
+            allyId={a.officerId}
+            enemyId={e.officerId}
+            equippedTreasures={state.equippedTreasures}
+            onFinish={handleDuelFinish}
+          />
+        );
+      })()}
+
+      {/* 인접 전장 회유 설전 모달 */}
+      {activeDebate && (() => {
+        const a = units.find((u) => u.uid === activeDebate.allyUid);
+        const e = units.find((u) => u.uid === activeDebate.enemyUid);
+        if (!a || !e) return null;
+        return (
+          <DebateModal
+            allyId={a.officerId}
+            enemyId={e.officerId}
+            purpose="battle"
+            equippedTreasures={state.equippedTreasures}
+            onFinish={handlePersuadeFinish}
+          />
+        );
+      })()}
     </main>
   );
 };

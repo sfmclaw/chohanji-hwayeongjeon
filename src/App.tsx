@@ -1,38 +1,60 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Save, Volume2, VolumeX, Home } from 'lucide-react';
+import { BookOpen, Home, Save, Volume2, VolumeX } from 'lucide-react';
 import { getStageByChapter } from './data/campaigns';
 import { OFFICER_MAP } from './data/officers';
 import { audioEngine } from './engine/audioEngine';
 import {
   addBondPoints,
+  buyConsumable,
+  buyEquipment,
+  computeMaxTroops,
   createInitialGameState,
+  equipBlacksmithItem,
   equipTreasure,
   executeDomesticCommand,
+  forgeOfficerEquipment,
+  promoteOfficerClass,
+  promoteOfficerRank,
+  replenishAllDeployedTroops,
+  replenishOfficerTroops,
+  resolvePrisonerAction,
+  swearDualBond,
+  toggleDeployOfficer,
   type DomesticCommandId,
 } from './engine/domesticEngine';
 import { hasAnySave, saveGame } from './engine/saveEngine';
-import type { DialogueChoice, DifficultyId, GameState, PlayableFactionId } from './types/game';
+import type {
+  BattleSummaryPayload,
+  CaptiveRecord,
+  ConsumableId,
+  DialogueChoice,
+  DifficultyId,
+  GameState,
+  PlayableFactionId,
+} from './types/game';
 import { BondDialogueModal } from './components/BondDialogueModal';
 import { CouncilView } from './components/CouncilView';
 import { DebateModal } from './components/DebateModal';
 import { EndingGalleryModal } from './components/EndingGalleryModal';
 import { OfficerCodexModal } from './components/OfficerCodexModal';
+import { PrisonerModal } from './components/PrisonerModal';
 import { SaveSlotModal } from './components/SaveSlotModal';
 import { TacticalBoardView } from './components/TacticalBoardView';
 import { TitleScreen } from './components/TitleScreen';
-import { TreasureModal } from './components/TreasureModal';
 
 export const App: React.FC = () => {
   const [selectedFaction, setSelectedFaction] = useState<PlayableFactionId>('han');
   const [selectedDifficulty, setSelectedDifficulty] = useState<DifficultyId>('koei');
   const [gameState, setGameState] = useState<GameState | null>(null);
+  const [activeStageChapter, setActiveStageChapter] = useState<number>(1);
 
   const [codexOpen, setCodexOpen] = useState(false);
   const [codexInitialId, setCodexInitialId] = useState<string>('yuji');
   const [saveOpen, setSaveOpen] = useState(false);
-  const [treasureOpen, setTreasureOpen] = useState(false);
   const [bondOfficerId, setBondOfficerId] = useState<string | null>(null);
   const [diploDebateOpen, setDiploDebateOpen] = useState(false);
+  const [prisonerOfficerId, setPrisonerOfficerId] = useState<string | null>(null);
+  const [prisonerDebateId, setPrisonerDebateId] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
   const [saveExists, setSaveExists] = useState(() => hasAnySave());
 
@@ -45,20 +67,23 @@ export const App: React.FC = () => {
     else if (gameState.phase === 'council') audioEngine.startBgm('council');
   }, [gameState?.phase]);
 
+  const commitState = (next: GameState) => {
+    saveGame('auto', next);
+    setSaveExists(true);
+    setGameState(next);
+  };
+
   const startNewCampaign = () => {
     audioEngine.playSfx('drum');
     const init = createInitialGameState(selectedFaction, selectedDifficulty);
-    saveGame('auto', init);
-    setSaveExists(true);
-    setGameState(init);
+    setActiveStageChapter(1);
+    commitState(init);
   };
 
   const handleRunDomestic = (cmd: DomesticCommandId, officerId: string) => {
     if (!gameState) return;
     audioEngine.playSfx('click');
-    const { nextState } = executeDomesticCommand(gameState, cmd, officerId);
-    saveGame('auto', nextState);
-    setGameState(nextState);
+    commitState(executeDomesticCommand(gameState, cmd, officerId).nextState);
   };
 
   const handleBondComplete = (choice: DialogueChoice) => {
@@ -66,7 +91,7 @@ export const App: React.FC = () => {
     audioEngine.playSfx('heal');
     const nextBonds = addBondPoints(gameState.bonds, bondOfficerId, choice.bondDelta);
     const offName = OFFICER_MAP[bondOfficerId]?.name ?? bondOfficerId;
-    const nextState: GameState = {
+    commitState({
       ...gameState,
       bonds: nextBonds,
       domestic: {
@@ -78,11 +103,9 @@ export const App: React.FC = () => {
       tacticalLog: [
         `${offName}와 야간 화원에서 담소를 나누어 인연도가 +${choice.bondDelta} 올랐습니다.`,
         ...gameState.tacticalLog,
-      ].slice(0, 12),
-    };
-    saveGame('auto', nextState);
+      ].slice(0, 16),
+    });
     setBondOfficerId(null);
-    setGameState(nextState);
   };
 
   const handleDiplomacyFinish = (res: 'ally' | 'enemy' | 'draw') => {
@@ -91,7 +114,7 @@ export const App: React.FC = () => {
     const stage = getStageByChapter(gameState.chapter);
     const targetId = stage.diplomacyTargetId;
     const targetOff = OFFICER_MAP[targetId];
-    let nextRecruited = [...gameState.recruitedIds];
+    const nextRecruited = [...gameState.recruitedIds];
     const nextOwnedTreasures = [...gameState.ownedTreasureIds];
     const nextEquipped = { ...gameState.equippedTreasures };
     let moralePenalty = gameState.enemyMoralePenaltyNext;
@@ -107,13 +130,13 @@ export const App: React.FC = () => {
         }
       } else {
         moralePenalty += 15;
-        msg = `외교 설전 완승! 적 전선의 사기가 크게 흔들려 다음 전역 적 사기 -15!`;
+        msg = '외교 설전 완승! 적 전선의 사기가 흔들려 다음 전역 적 사기 -15!';
       }
     } else {
       msg = `외교 교섭이 결렬되어 ${targetOff.name}을(를) 설득하지 못했습니다.`;
     }
 
-    const nextState: GameState = {
+    commitState({
       ...gameState,
       recruitedIds: nextRecruited,
       ownedTreasureIds: nextOwnedTreasures,
@@ -124,50 +147,114 @@ export const App: React.FC = () => {
         ...gameState.domestic,
         actionPoints: Math.max(0, gameState.domestic.actionPoints - 1),
       },
-      tacticalLog: [msg, ...gameState.tacticalLog].slice(0, 12),
-    };
-    saveGame('auto', nextState);
-    setGameState(nextState);
+      tacticalLog: [msg, ...gameState.tacticalLog].slice(0, 16),
+    });
   };
 
-  const handleBattleEnd = (victory: boolean, turns: number, featAchieved: boolean) => {
-    if (!gameState || !victory) return;
-    const stage = getStageByChapter(gameState.chapter);
-    const grade: 'S' | 'A' | 'B' = turns <= 7 ? 'S' : turns <= 10 ? 'A' : 'B';
+  const handlePrisonerDebateFinish = (res: 'ally' | 'enemy' | 'draw') => {
+    if (!gameState || !prisonerDebateId) return;
+    const oid = prisonerDebateId;
+    setPrisonerDebateId(null);
+    const out = resolvePrisonerAction(gameState, oid, res === 'ally' ? 'debate_win' : 'debate_lose');
+    if (res === 'ally') {
+      audioEngine.playSfx('heal');
+      setPrisonerOfficerId(null);
+    }
+    commitState(out.nextState);
+  };
+
+  const handleBattleEnd = (summary: BattleSummaryPayload) => {
+    if (!gameState || !summary.victory) return;
+    const stage = getStageByChapter(summary.isTraining ? 0 : gameState.chapter);
+    const grade: 'S' | 'A' | 'B' = summary.turns <= 7 ? 'S' : summary.turns <= 10 ? 'A' : 'B';
+
     const nextOwned = [...gameState.ownedTreasureIds];
-    if (featAchieved && stage.feat.rewardTreasureId && !nextOwned.includes(stage.feat.rewardTreasureId)) {
+    if (!summary.isTraining && summary.featAchieved && stage.feat.rewardTreasureId && !nextOwned.includes(stage.feat.rewardTreasureId)) {
       nextOwned.push(stage.feat.rewardTreasureId);
     }
 
-    // 장 클리어 시 스토리 합류 여걸 추가 (파청아·팽월·영포 등)
-    const nextRecruited = [...gameState.recruitedIds];
-    if (gameState.chapter === 2 && !nextRecruited.includes('baqinger')) nextRecruited.push('baqinger');
-    if (gameState.chapter === 4 && !nextRecruited.includes('pengyue')) nextRecruited.push('pengyue');
-    if (gameState.chapter === 5 && !nextRecruited.includes('yingbu')) nextRecruited.push('yingbu');
+    // 참전 무장 실병력 · 레벨 · EXP 영구 반영
+    const nextProgress = { ...gameState.officerProgress };
+    for (const u of summary.survivingUnits) {
+      const prev = nextProgress[u.officerId];
+      if (!prev) continue;
+      const updated = { ...prev, level: u.level, exp: u.exp };
+      updated.maxTroops = computeMaxTroops(u.officerId, updated, gameState.domestic.training);
+      // 전멸 부대도 다음 정비 때 충원 가능하도록 최소 잔존 병력 250명
+      updated.troops = Math.min(updated.maxTroops, Math.max(250, Math.round(u.troops)));
+      nextProgress[u.officerId] = updated;
+    }
 
-    const cleared = [...gameState.clearedChapters, { chapter: gameState.chapter, grade, turns, featAchieved }];
-    const isFinal = gameState.chapter >= 6;
-    const nextState: GameState = {
+    // 소모품 & 장비 전리품 반영
+    const nextConsumables = { ...gameState.consumables };
+    for (const cid of summary.lootedConsumables) {
+      nextConsumables[cid] = (nextConsumables[cid] ?? 0) + 1;
+    }
+    if (summary.isTraining && summary.featAchieved) {
+      nextConsumables.promotion_seal = (nextConsumables.promotion_seal ?? 0) + 1;
+    }
+    const nextEquipStock = { ...gameState.equipmentStock };
+    for (const eid of summary.lootedEquipmentIds) {
+      nextEquipStock[eid] = (nextEquipStock[eid] ?? 0) + 1;
+    }
+
+    // 생포 포로 심문옥 등록
+    const nextCaptives: CaptiveRecord[] = [...gameState.captives];
+    for (const capId of summary.capturedOfficerIds) {
+      if (gameState.recruitedIds.includes(capId)) continue;
+      if (nextCaptives.some((c) => c.officerId === capId)) continue;
+      nextCaptives.push({
+        officerId: capId,
+        capturedChapter: summary.isTraining ? 0 : gameState.chapter,
+        capturedVia: 'battle',
+        resistance: 70,
+      });
+    }
+
+    // 정규 전역 스토리 합류 여걸 추가
+    const nextRecruited = [...gameState.recruitedIds];
+    if (!summary.isTraining) {
+      if (gameState.chapter === 2 && !nextRecruited.includes('baqinger')) nextRecruited.push('baqinger');
+      if (gameState.chapter === 4 && !nextRecruited.includes('pengyue')) nextRecruited.push('pengyue');
+      if (gameState.chapter === 5 && !nextRecruited.includes('yingbu')) nextRecruited.push('yingbu');
+    }
+
+    const rewardGold = (summary.featAchieved ? stage.feat.rewardGold : summary.isTraining ? 180 : 260) + summary.goldLooted;
+    const nextFood = Math.max(0, gameState.domestic.food - summary.foodSpent + summary.foodLooted + (summary.isTraining ? 180 : 420));
+
+    const cleared = summary.isTraining
+      ? gameState.clearedChapters
+      : [...gameState.clearedChapters, { chapter: gameState.chapter, grade, turns: summary.turns, featAchieved: summary.featAchieved }];
+    const isFinal = !summary.isTraining && gameState.chapter >= 6;
+    const nextChapter = summary.isTraining ? gameState.chapter : isFinal ? 6 : gameState.chapter + 1;
+
+    const capMsg = summary.capturedOfficerIds.length > 0
+      ? ` 포로 ${summary.capturedOfficerIds.length}명을 심문옥에 압송했습니다!`
+      : '';
+
+    commitState({
       ...gameState,
       phase: isFinal ? 'ending' : 'council',
-      chapter: isFinal ? 6 : gameState.chapter + 1,
+      chapter: nextChapter,
       recruitedIds: nextRecruited,
       ownedTreasureIds: nextOwned,
       clearedChapters: cleared,
-      enemyMoralePenaltyNext: 0,
+      enemyMoralePenaltyNext: summary.isTraining ? gameState.enemyMoralePenaltyNext : 0,
+      officerProgress: nextProgress,
+      consumables: nextConsumables,
+      equipmentStock: nextEquipStock,
+      captives: nextCaptives,
       domestic: {
         ...gameState.domestic,
-        gold: gameState.domestic.gold + (featAchieved ? stage.feat.rewardGold : 180),
-        food: gameState.domestic.food + 350,
+        gold: gameState.domestic.gold + rewardGold,
+        food: nextFood,
         actionPoints: gameState.domestic.maxActionPoints,
       },
       tacticalLog: [
-        `${stage.title} 승전! (${grade}등급 · ${turns}턴) — 다음 전역 정청이 열렸습니다.`,
+        `${stage.title} 승전! (${grade}등급 · ${summary.turns}턴 · 금 +${rewardGold}냥 · 군량 노획 +${summary.foodLooted}석)${capMsg}`,
         ...gameState.tacticalLog,
-      ].slice(0, 12),
-    };
-    saveGame('auto', nextState);
-    setGameState(nextState);
+      ].slice(0, 16),
+    });
   };
 
   const openCodex = (id = 'yuji') => {
@@ -175,10 +262,13 @@ export const App: React.FC = () => {
     setCodexOpen(true);
   };
 
-  const currentStage = gameState ? getStageByChapter(gameState.chapter) : null;
+  const activeStage = gameState ? getStageByChapter(gameState.phase === 'battle' ? activeStageChapter : gameState.chapter) : null;
   const bestDebaterId = gameState
     ? [...gameState.recruitedIds].sort((a, b) => (OFFICER_MAP[b]?.stats.int ?? 0) - (OFFICER_MAP[a]?.stats.int ?? 0))[0]
     : 'zhangliang';
+  const activeCaptive = gameState && prisonerOfficerId
+    ? gameState.captives.find((c) => c.officerId === prisonerOfficerId) ?? null
+    : null;
 
   return (
     <div className="app-shell">
@@ -198,13 +288,18 @@ export const App: React.FC = () => {
           <header className="top-bar">
             <div className="top-bar-brand">
               <span className="seal-stamp">{gameState.faction === 'chu' ? '楚' : '漢'}</span>
-              <span>초한지 화영전</span>
+              <span>초한지 화영전 v2</span>
               <span style={{ fontSize: '0.78rem', color: '#c2b296', fontWeight: 400 }}>
-                {gameState.chapter}/6장 · {currentStage?.locationName}
+                {gameState.chapter}/6장 · {activeStage?.locationName}
               </span>
             </div>
             <div className="top-bar-actions">
-              <button id="btn-topbar-codex" type="button" className="btn-koei btn-koei-sm btn-koei-jade" onClick={() => openCodex(gameState.faction === 'chu' ? 'yuji' : 'lvzhi')}>
+              <button
+                id="btn-topbar-codex"
+                type="button"
+                className="btn-koei btn-koei-sm btn-koei-jade"
+                onClick={() => openCodex(gameState.faction === 'chu' ? 'yuji' : 'lvzhi')}
+              >
                 <BookOpen size={14} /> 40인 열전
               </button>
               <button type="button" className="btn-koei btn-koei-sm" onClick={() => setSaveOpen(true)}>
@@ -230,15 +325,44 @@ export const App: React.FC = () => {
               onRunDomestic={handleRunDomestic}
               onOpenBond={(oid) => setBondOfficerId(oid)}
               onOpenDiplomacy={() => setDiploDebateOpen(true)}
-              onOpenTreasures={() => setTreasureOpen(true)}
               onOpenCodex={openCodex}
-              onStartBattle={() => setGameState({ ...gameState, phase: 'battle' })}
+              onStartBattle={(chapterOverride) => {
+                const targetCh = chapterOverride !== undefined ? chapterOverride : gameState.chapter;
+                setActiveStageChapter(targetCh);
+                setGameState({ ...gameState, phase: 'battle' });
+              }}
+              onToggleDeploy={(oid) => {
+                const maxSlots = getStageByChapter(gameState.chapter).maxDeploySlots ?? 7;
+                commitState(toggleDeployOfficer(gameState, oid, maxSlots).nextState);
+              }}
+              onReplenishOfficer={(oid) => commitState(replenishOfficerTroops(gameState, oid).nextState)}
+              onReplenishAll={() => commitState(replenishAllDeployedTroops(gameState).nextState)}
+              onBuyEquipment={(itemId) => commitState(buyEquipment(gameState, itemId).nextState)}
+              onEquipBlacksmith={(oid, itemId) => commitState(equipBlacksmithItem(gameState, oid, itemId).nextState)}
+              onForgeEquipment={(oid, slot) => commitState(forgeOfficerEquipment(gameState, oid, slot).nextState)}
+              onBuyConsumable={(cid) => commitState(buyConsumable(gameState, cid, 1).nextState)}
+              onEquipTreasure={(oid, tid) => commitState(equipTreasure(gameState, oid, tid))}
+              onPromoteRank={(oid) => commitState(promoteOfficerRank(gameState, oid).nextState)}
+              onPromoteClass={(oid) => commitState(promoteOfficerClass(gameState, oid).nextState)}
+              onSwearDual={(dualId) => commitState(swearDualBond(gameState, dualId).nextState)}
+              onOpenPrisoner={(oid) => setPrisonerOfficerId(oid)}
             />
           )}
 
           {gameState.phase === 'battle' && (
             <TacticalBoardView
               state={gameState}
+              stageChapter={activeStageChapter}
+              onToggleFastCombat={() => commitState({ ...gameState, fastCombat: !gameState.fastCombat })}
+              onConsumeBattleItem={(cid: ConsumableId) =>
+                commitState({
+                  ...gameState,
+                  consumables: {
+                    ...gameState.consumables,
+                    [cid]: Math.max(0, (gameState.consumables[cid] ?? 0) - 1),
+                  },
+                })
+              }
               onBattleEnd={handleBattleEnd}
               onRetreatToCouncil={() => setGameState({ ...gameState, phase: 'council' })}
             />
@@ -254,6 +378,7 @@ export const App: React.FC = () => {
         <OfficerCodexModal
           initialOfficerId={codexInitialId}
           equippedTreasures={gameState?.equippedTreasures}
+          officerProgress={gameState?.officerProgress}
           onClose={() => setCodexOpen(false)}
         />
       )}
@@ -263,20 +388,13 @@ export const App: React.FC = () => {
           currentState={gameState ?? undefined}
           onLoad={(loaded) => {
             setGameState(loaded);
+            setActiveStageChapter(loaded.chapter);
             setSaveOpen(false);
           }}
           onClose={() => {
             setSaveOpen(false);
             setSaveExists(hasAnySave());
           }}
-        />
-      )}
-
-      {treasureOpen && gameState && (
-        <TreasureModal
-          state={gameState}
-          onEquip={(oid, tid) => setGameState(equipTreasure(gameState, oid, tid))}
-          onClose={() => setTreasureOpen(false)}
         />
       )}
 
@@ -289,13 +407,45 @@ export const App: React.FC = () => {
         />
       )}
 
-      {diploDebateOpen && gameState && currentStage && (
+      {diploDebateOpen && gameState && (
         <DebateModal
           allyId={bestDebaterId}
-          enemyId={currentStage.diplomacyTargetId}
+          enemyId={getStageByChapter(gameState.chapter).diplomacyTargetId}
           purpose="diplomacy"
           equippedTreasures={gameState.equippedTreasures}
           onFinish={handleDiplomacyFinish}
+        />
+      )}
+
+      {activeCaptive && gameState && !prisonerDebateId && (
+        <PrisonerModal
+          captive={activeCaptive}
+          state={gameState}
+          strategistId={bestDebaterId}
+          onStartDebate={() => setPrisonerDebateId(activeCaptive.officerId)}
+          onGoldGift={() => {
+            const out = resolvePrisonerAction(gameState, activeCaptive.officerId, 'gold_gift');
+            if (!out.nextState.captives.some((c) => c.officerId === activeCaptive.officerId)) {
+              setPrisonerOfficerId(null);
+            }
+            commitState(out.nextState);
+          }}
+          onRelease={() => {
+            const out = resolvePrisonerAction(gameState, activeCaptive.officerId, 'release');
+            setPrisonerOfficerId(null);
+            commitState(out.nextState);
+          }}
+          onClose={() => setPrisonerOfficerId(null)}
+        />
+      )}
+
+      {prisonerDebateId && gameState && (
+        <DebateModal
+          allyId={bestDebaterId}
+          enemyId={prisonerDebateId}
+          purpose="prisoner"
+          equippedTreasures={gameState.equippedTreasures}
+          onFinish={handlePrisonerDebateFinish}
         />
       )}
     </div>

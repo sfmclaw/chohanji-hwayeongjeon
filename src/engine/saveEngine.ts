@@ -1,7 +1,9 @@
 import { getStageByChapter } from '../data/campaigns';
+import { ensureGameStateV2 } from './domesticEngine';
 import type { GameState, SaveSlotMeta } from '../types/game';
 
-const STORAGE_KEY = 'chohanji_hwayeongjeon_saves_v1';
+const STORAGE_KEY = 'chohanji_hwayeongjeon_saves_v2';
+const LEGACY_STORAGE_KEY = 'chohanji_hwayeongjeon_saves_v1';
 
 export type SaveSlotId = 'auto' | 'slot1' | 'slot2' | 'slot3';
 
@@ -12,15 +14,35 @@ const SLOT_LABELS: Record<SaveSlotId, string> = {
   slot3: '기록첩 3',
 };
 
-function readAll(): Record<string, SaveSlotMeta> {
+function readRawByKey(key: string): Record<string, SaveSlotMeta> {
   if (typeof window === 'undefined' || !window.localStorage) return {};
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return {};
     return JSON.parse(raw) as Record<string, SaveSlotMeta>;
   } catch {
     return {};
   }
+}
+
+function readAll(): Record<string, SaveSlotMeta> {
+  const v2 = readRawByKey(STORAGE_KEY);
+  const v1 = readRawByKey(LEGACY_STORAGE_KEY);
+  const merged: Record<string, SaveSlotMeta> = {};
+  for (const id of ['auto', 'slot1', 'slot2', 'slot3'] as SaveSlotId[]) {
+    const entry = v2[id] ?? v1[id];
+    if (entry && entry.state) {
+      merged[id] = {
+        ...entry,
+        state: migrateLoadedGameState(entry.state),
+      };
+    }
+  }
+  return merged;
+}
+
+export function migrateLoadedGameState(rawState: Partial<GameState> & Pick<GameState, 'faction'>): GameState {
+  return ensureGameStateV2(rawState);
 }
 
 function writeAll(data: Record<string, SaveSlotMeta>) {

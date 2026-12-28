@@ -1,14 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import { X, Search, Sparkles } from 'lucide-react';
 import { ALL_OFFICERS, FACTION_LABELS, UNIT_CLASS_LABELS } from '../data/officers';
+import { COURT_RANK_MAP, getPromotedClassTitle } from '../data/progression';
 import { TREASURE_MAP } from '../data/treasures';
 import { getEffectiveStats } from '../engine/domesticEngine';
-import type { FactionId, KoeiStats, Officer, StatKey } from '../types/game';
+import type { FactionId, KoeiStats, Officer, OfficerProgress, StatKey } from '../types/game';
 import { FullBodyStage } from './FullBodyStage';
 
 interface OfficerCodexModalProps {
   initialOfficerId?: string;
   equippedTreasures?: Record<string, string>;
+  officerProgress?: Record<string, OfficerProgress>;
   onClose: () => void;
 }
 
@@ -92,6 +94,7 @@ const PentagonRadar: React.FC<{ stats: KoeiStats }> = ({ stats }) => {
 export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
   initialOfficerId = 'yuji',
   equippedTreasures = {},
+  officerProgress = {},
   onClose,
 }) => {
   const [selectedId, setSelectedId] = useState(initialOfficerId);
@@ -118,7 +121,10 @@ export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
 
   const current: Officer =
     ALL_OFFICERS.find((o) => o.id === selectedId) ?? filtered[0] ?? ALL_OFFICERS[0];
-  const stats = getEffectiveStats(current.id, equippedTreasures);
+  const prog = officerProgress[current.id];
+  const stats = getEffectiveStats(current.id, equippedTreasures, officerProgress);
+  const classTitle = prog ? getPromotedClassTitle(current.unitClass, prog.classTier) : UNIT_CLASS_LABELS[current.unitClass];
+  const rankTitle = prog ? COURT_RANK_MAP[prog.rankId]?.title : undefined;
   const treasureId = equippedTreasures[current.id] ?? current.treasureId;
   const treasure = treasureId ? TREASURE_MAP[treasureId] : undefined;
 
@@ -222,14 +228,14 @@ export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
                   {FACTION_LABELS[current.faction]}
                 </span>
                 <span style={{ fontSize: '0.75rem', color: '#ebd08c', fontFamily: 'var(--font-serif)' }}>
-                  {UNIT_CLASS_LABELS[current.unitClass]}
+                  {prog ? `Lv.${prog.level} · ${classTitle}` : classTitle}
                 </span>
               </div>
               <div style={{ marginTop: 6, fontFamily: 'var(--font-serif)', fontSize: '1.28rem', fontWeight: 700, color: '#fff3d1' }}>
                 {current.name} <span style={{ fontSize: '0.9rem', color: '#c9a050' }}>{current.hanja}</span>
               </div>
               <div style={{ fontSize: '0.82rem', color: '#c2b296' }}>
-                {current.courtesyOrTitle} · {current.epithet}
+                {rankTitle ? `${rankTitle} · ` : ''}{current.courtesyOrTitle} · {current.epithet}
               </div>
             </div>
           </div>

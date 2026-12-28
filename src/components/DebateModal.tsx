@@ -9,7 +9,7 @@ import { FullBodyStage } from './FullBodyStage';
 interface DebateModalProps {
   allyId: string;
   enemyId: string;
-  purpose: 'diplomacy' | 'battle';
+  purpose: 'diplomacy' | 'battle' | 'prisoner';
   equippedTreasures: Record<string, string>;
   onFinish: (result: 'ally' | 'enemy' | 'draw') => void;
 }

@@ -1387,3 +1387,717 @@ button, input, select, .tactical-cell, .mini-officer-row, .debate-card {
     max-height: 90dvh;
   }
 }
+
+/* =========================================================================
+   v2.0 군막 본영 6탭 · 대장간 · 3단 전직 · 포로 심문옥 · 2.5D 쿼터뷰 전장
+   ========================================================================= */
+.camp-mini-bar {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: #231b15;
+  border: 1px solid rgba(201, 160, 80, 0.3);
+  overflow: hidden;
+  margin-top: 3px;
+}
+.camp-mini-bar > div {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.camp-equip-summary {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 8px;
+  margin-top: 7px;
+  font-size: 0.71rem;
+  color: var(--ink-muted);
+}
+.camp-equip-summary span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.camp-tabs {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  margin-bottom: 12px;
+}
+
+.camp-tab-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 8px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(201, 160, 80, 0.32);
+  background: rgba(18, 13, 10, 0.9);
+  color: var(--ink-muted);
+  font-family: var(--font-serif);
+  font-size: 0.77rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.16s ease;
+}
+.camp-tab-btn:hover {
+  border-color: var(--gold-bright);
+  color: var(--ink-light);
+}
+.camp-tab-btn.active {
+  background: linear-gradient(180deg, #9d2e23 0%, #681c14 100%);
+  border-color: var(--gold-bright);
+  color: #fff6e0;
+  box-shadow: inset 0 1px 0 rgba(255, 232, 179, 0.25);
+}
+
+.camp-tab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #ebd08c;
+  color: #1a110b;
+  font-size: 0.68rem;
+  font-weight: 900;
+}
+
+.camp-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.camp-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--gold-line);
+  background: rgba(18, 13, 10, 0.9);
+}
+
+.camp-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.camp-item-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(201, 160, 80, 0.28);
+  background: rgba(20, 15, 11, 0.9);
+}
+.camp-item-row.is-deployed {
+  border-color: rgba(107, 198, 223, 0.68);
+  background: linear-gradient(90deg, rgba(32, 74, 88, 0.32), rgba(18, 13, 10, 0.92));
+}
+.camp-item-row img {
+  width: 44px;
+  height: 44px;
+  border-radius: 4px;
+  object-fit: cover;
+  object-position: top center;
+  border: 1px solid var(--gold-dim);
+  flex-shrink: 0;
+}
+
+.deploy-pill {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(46, 107, 126, 0.5);
+  border: 1px solid #75c6dc;
+  color: #dff7ff;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.deploy-mini-dot {
+  display: inline-block;
+  margin-left: 3px;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: #2e6b7e;
+  color: #e6fbff;
+  font-size: 0.62rem;
+}
+
+.camp-forge-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--gold-line);
+  background: linear-gradient(180deg, rgba(34, 25, 18, 0.92), rgba(19, 14, 10, 0.96));
+}
+
+.equipment-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.consumable-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.equipment-card {
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(201, 160, 80, 0.3);
+  background: rgba(18, 13, 10, 0.92);
+  display: flex;
+  flex-direction: column;
+}
+
+.rank-ladder {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+}
+.rank-step {
+  padding: 7px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(201, 160, 80, 0.24);
+  background: rgba(15, 11, 8, 0.85);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+.rank-step.done {
+  border-color: rgba(120, 210, 165, 0.45);
+  color: #cbeee0;
+}
+.rank-step.current {
+  border-color: var(--gold-bright);
+  background: rgba(169, 50, 38, 0.36);
+  color: #fff3d1;
+}
+
+.promotion-tree {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.promo-node {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(201, 160, 80, 0.28);
+  background: rgba(14, 10, 8, 0.86);
+}
+.promo-node.active {
+  border-color: var(--gold-bright);
+  background: linear-gradient(180deg, rgba(46, 107, 126, 0.34), rgba(16, 12, 9, 0.94));
+}
+.promo-node.done {
+  border-color: rgba(126, 224, 158, 0.5);
+}
+
+.camp-empty-box {
+  padding: 36px 20px;
+  text-align: center;
+  border-radius: var(--radius-sm);
+  border: 1px dashed rgba(201, 160, 80, 0.38);
+  background: rgba(16, 12, 9, 0.78);
+}
+
+/* =========================================================================
+   2.5D 쿼터뷰 Canvas 전장 · 교전 예측 카드 · 부대 격돌 디오라마
+   ========================================================================= */
+.iso-battlefield-wrap {
+  position: relative;
+  width: 100%;
+  height: clamp(410px, 64dvh, 660px);
+  border: 1px solid var(--gold-main);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: #120d0a;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.iso-battle-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+.iso-battle-canvas:active {
+  cursor: grabbing;
+}
+
+.food-hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(201, 160, 80, 0.48);
+  background: rgba(45, 36, 20, 0.85);
+  color: #f3dc98;
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.food-hud-pill.starving {
+  border-color: #ff6e59;
+  background: rgba(130, 26, 18, 0.92);
+  color: #ffd3cb;
+}
+
+.capture-hud-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(46, 107, 126, 0.5);
+  border: 1px solid #75c6dc;
+  color: #e2f9ff;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.combat-preview-card {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  width: min(320px, calc(100% - 24px));
+  padding: 11px 12px;
+  z-index: 12;
+  background: rgba(16, 12, 9, 0.96);
+}
+
+.angle-tag {
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+.angle-front { background: #3b3126; color: #e8dac0; }
+.angle-flank { background: #9c5b1e; color: #fff2d4; }
+.angle-back { background: #a93226; color: #fff6e6; }
+
+.preview-stats-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px 10px;
+  margin-top: 7px;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+}
+
+.adjacent-actions-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(235, 208, 140, 0.55);
+  background: rgba(68, 22, 16, 0.36);
+}
+
+.facing-pad {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+/* 2.5D 부대 격돌 디오라마 오버레이 */
+.clash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  background: rgba(8, 5, 4, 0.76);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+.clash-stage {
+  width: min(1020px, 96vw);
+  padding: 14px;
+  background: linear-gradient(180deg, rgba(28, 20, 14, 0.98), rgba(14, 10, 8, 0.99));
+}
+
+.clash-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.clash-crit-badge {
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: #c93b2b;
+  color: #fff6d9;
+  font-family: var(--font-serif);
+  font-size: 0.78rem;
+  font-weight: 800;
+}
+
+.clash-arena {
+  display: grid;
+  grid-template-columns: 1fr 220px 1fr;
+  gap: 10px;
+  align-items: flex-end;
+  min-height: 290px;
+  padding: 10px 8px 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--gold-line);
+  background:
+    radial-gradient(ellipse at 50% 60%, rgba(201, 140, 62, 0.24), transparent 65%),
+    #1c140e;
+  position: relative;
+  overflow: hidden;
+}
+
+.clash-arena::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(12, 9, 7, 0.35), rgba(12, 9, 7, 0.85));
+}
+
+.clash-fighter {
+  position: relative;
+  z-index: 2;
+  height: 270px;
+  transition: transform 0.28s cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+.clash-fighter.left.lunged { transform: translateX(18px); }
+.clash-fighter.right.recoiled { transform: translateX(16px); filter: brightness(0.88); }
+
+.clash-fighter-meta {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  padding: 6px 9px;
+  border-radius: 4px;
+  background: rgba(14, 10, 8, 0.88);
+  border: 1px solid var(--gold-line);
+  z-index: 4;
+}
+.clash-fighter-meta.right-align { text-align: right; }
+.clash-name { font-family: var(--font-serif); font-weight: 800; color: #fff3d1; font-size: 0.94rem; }
+.clash-troops { font-size: 0.78rem; color: var(--ink-muted); }
+.clash-quote { font-size: 0.72rem; color: #e6cfa0; margin-top: 2px; }
+.clash-rout-badge {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: #a93226;
+  color: #fff3d1;
+  font-size: 0.74rem;
+  font-weight: 800;
+}
+
+.clash-center-diorama {
+  position: relative;
+  z-index: 3;
+  height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
+.clash-squad {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transition: transform 0.25s ease;
+}
+.clash-squad.left-squad.collide { transform: translateY(10px) scale(1.06); }
+.clash-squad.right-squad.hit { transform: translateY(-6px) scale(0.95); opacity: 0.78; }
+
+.clash-banner {
+  padding: 2px 8px;
+  border-radius: 3px;
+  background: #255c70;
+  border: 1px solid #8bd4ea;
+  color: #fff5dc;
+  font-family: var(--font-serif);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.clash-banner.enemy { background: #8e241b; border-color: #f08a78; }
+
+.clash-soldiers {
+  display: flex;
+  gap: 5px;
+}
+.clash-soldiers i {
+  display: block;
+  width: 10px;
+  height: 18px;
+  border-radius: 5px 5px 2px 2px;
+  background: linear-gradient(180deg, #ebd08c, #7f6430);
+}
+
+.clash-spark {
+  text-align: center;
+  opacity: 0;
+  transform: scale(0.7);
+  transition: opacity 0.18s ease, transform 0.2s ease;
+}
+.clash-spark.active {
+  opacity: 1;
+  transform: scale(1.05);
+}
+.clash-dmg-pop {
+  display: block;
+  font-family: var(--font-serif);
+  font-size: 1.48rem;
+  font-weight: 900;
+  color: #ffdf73;
+  text-shadow: 0 3px 12px rgba(0, 0, 0, 0.95);
+}
+.clash-counter-pop {
+  display: block;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #ff9f8c;
+}
+
+/* 포로 심문옥 모달 */
+.prisoner-stage {
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  min-height: 460px;
+  background:
+    radial-gradient(ellipse at 25% 40%, rgba(196, 98, 42, 0.22), transparent 60%),
+    linear-gradient(180deg, #1b130e 0%, #0f0a07 100%);
+}
+
+.prisoner-character {
+  height: 460px;
+  border-right: 1px solid var(--gold-line);
+}
+
+.prisoner-panel {
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+}
+
+.prisoner-resistance-box {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--gold-line);
+  background: rgba(14, 10, 8, 0.85);
+}
+
+.prisoner-quote {
+  margin: 4px 0 8px;
+  padding: 10px 14px;
+  border-left: 3px solid var(--gold-main);
+  background: rgba(255, 240, 205, 0.06);
+  font-family: var(--font-serif);
+  font-size: 0.94rem;
+  color: #f3e4c3;
+  line-height: 1.6;
+}
+
+.prisoner-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 2인 합체 오의 양면 컷인 */
+.dual-cutin-banner {
+  display: grid;
+  grid-template-columns: 1fr minmax(260px, 420px) 1fr;
+  align-items: center;
+  gap: 12px;
+  padding: 0 3vw;
+}
+.cutin-dual-heroine {
+  height: 100%;
+  z-index: 3;
+}
+.cutin-dual-heroine.left { animation: dualSlideLeft 0.55s cubic-bezier(0.2, 0.8, 0.25, 1) forwards; }
+.cutin-dual-heroine.right { animation: dualSlideRight 0.55s cubic-bezier(0.2, 0.8, 0.25, 1) forwards; }
+.dual-cutin-text { text-align: center; }
+
+@keyframes dualSlideLeft {
+  from { opacity: 0; transform: translateX(-90px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes dualSlideRight {
+  from { opacity: 0; transform: translateX(90px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* 모바일 iPhone 390px 대응 (v2.0) */
+@media (max-width: 1120px) {
+  .camp-tabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .prisoner-stage {
+    grid-template-columns: 1fr;
+  }
+  .prisoner-character {
+    height: 300px;
+    border-right: none;
+    border-bottom: 1px solid var(--gold-line);
+  }
+}
+
+@media (max-width: 640px) {
+  .top-bar {
+    padding: calc(7px + env(safe-area-inset-top, 0px)) 10px 7px;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .top-bar-brand {
+    font-size: 0.9rem;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .top-bar-brand > span:last-child {
+    display: none;
+  }
+  .top-bar-actions {
+    gap: 4px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+  .top-bar-actions .btn-koei-sm {
+    padding: 5px 8px;
+    font-size: 0.72rem;
+    gap: 4px;
+  }
+  .camp-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .equipment-grid,
+  .consumable-grid,
+  .promotion-tree {
+    grid-template-columns: 1fr;
+  }
+  .rank-ladder {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .iso-battlefield-wrap {
+    height: 52dvh;
+    min-height: 330px;
+  }
+  .clash-arena {
+    grid-template-columns: 1fr 1fr;
+    min-height: 220px;
+  }
+  .clash-center-diorama {
+    grid-column: 1 / -1;
+    height: 76px;
+    flex-direction: row;
+  }
+  .clash-fighter {
+    height: 190px;
+  }
+  .dual-cutin-banner {
+    grid-template-columns: 1fr 1fr;
+    height: 82vh;
+    padding: 12px 10px 0;
+  }
+  .dual-cutin-text {
+    grid-column: 1 / -1;
+    order: -1;
+  }
+}
+
+/* 출진 부대 빠른 선택 바 (.squad-quick-bar) */
+.squad-quick-bar {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 2px 8px;
+  margin-bottom: 8px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.squad-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px 4px 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(201, 160, 80, 0.36);
+  background: rgba(18, 13, 10, 0.92);
+  color: var(--ink-light);
+  font-size: 0.74rem;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+.squad-chip:hover {
+  border-color: var(--gold-bright);
+  transform: translateY(-1px);
+}
+.squad-chip.active {
+  border-color: var(--gold-bright);
+  background: linear-gradient(180deg, rgba(46, 107, 126, 0.56), rgba(19, 38, 46, 0.96));
+  box-shadow: 0 0 12px rgba(107, 198, 223, 0.28);
+}
+.squad-chip.done {
+  opacity: 0.55;
+}
+.squad-chip img {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: top center;
+  border: 1px solid var(--gold-main);
+  flex-shrink: 0;
+}
+.squad-chip-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+}
+.squad-chip-meta strong {
+  font-family: var(--font-serif);
+  font-size: 0.76rem;
+  color: #fff3d1;
+}
+.squad-chip-meta small {
+  font-size: 0.66rem;
+  color: #9ed9e8;
+}

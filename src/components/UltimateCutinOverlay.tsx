@@ -1,18 +1,30 @@
 import React, { useEffect, useRef } from 'react';
-import type { Officer } from '../types/game';
+import type { DualBondSkill, Officer } from '../types/game';
 import { FullBodyStage } from './FullBodyStage';
 
 interface UltimateCutinOverlayProps {
   officer: Officer;
+  partnerOfficer?: Officer;
+  dualSkill?: DualBondSkill;
   onComplete: () => void;
 }
 
-export const UltimateCutinOverlay: React.FC<UltimateCutinOverlayProps> = ({ officer, onComplete }) => {
+/**
+ * 단독 전신 오의 컷인 + Lv.4 천명지교 2인 여걸 양면 동시 합체 오의 컷인
+ */
+export const UltimateCutinOverlay: React.FC<UltimateCutinOverlayProps> = ({
+  officer,
+  partnerOfficer,
+  dualSkill,
+  onComplete,
+}) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const isDual = Boolean(dualSkill && partnerOfficer);
   const ult = officer.ultimate;
+  const element = dualSkill?.element ?? ult?.element;
 
   useEffect(() => {
-    const timer = window.setTimeout(onComplete, 2100);
+    const timer = window.setTimeout(onComplete, isDual ? 2600 : 2100);
     const canvas = canvasRef.current;
     if (!canvas) return () => window.clearTimeout(timer);
     const ctx = canvas.getContext('2d');
@@ -20,22 +32,22 @@ export const UltimateCutinOverlay: React.FC<UltimateCutinOverlayProps> = ({ offi
 
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
-    const particles = Array.from({ length: 48 }, () => ({
+    const particles = Array.from({ length: isDual ? 72 : 48 }, () => ({
       x: Math.random() * canvas.width,
       y: Math.random() * canvas.height,
-      r: 2 + Math.random() * 5,
-      vx: 3 + Math.random() * 6,
-      vy: -2 + Math.random() * 4,
-      alpha: 0.4 + Math.random() * 0.6,
+      r: 2 + Math.random() * 5.5,
+      vx: (isDual ? 5 : 3) + Math.random() * 6,
+      vy: -2.5 + Math.random() * 5,
+      alpha: 0.45 + Math.random() * 0.55,
     }));
 
     let raf = 0;
     const color =
-      ult?.element === 'crimson_fire'
+      element === 'crimson_fire'
         ? '#ff7a3c'
-        : ult?.element === 'frost_jade'
+        : element === 'frost_jade'
           ? '#82e4ff'
-          : ult?.element === 'plum'
+          : element === 'plum'
             ? '#f08db4'
             : '#f5d47a';
 
@@ -59,7 +71,32 @@ export const UltimateCutinOverlay: React.FC<UltimateCutinOverlayProps> = ({ offi
       window.clearTimeout(timer);
       window.cancelAnimationFrame(raf);
     };
-  }, [onComplete, ult]);
+  }, [onComplete, element, isDual]);
+
+  if (isDual && dualSkill && partnerOfficer) {
+    return (
+      <div className="cutin-overlay" onClick={onComplete} role="presentation">
+        <canvas ref={canvasRef} style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
+        <div className="cutin-banner dual-cutin-banner">
+          <div className="cutin-dual-heroine left">
+            <FullBodyStage officer={officer} hideMist />
+          </div>
+          <div className="cutin-text dual-cutin-text">
+            <span className="seal-stamp" style={{ fontSize: '0.9rem' }}>連環奧義</span>
+            <div style={{ marginTop: 8, color: '#f5d68a', fontFamily: 'var(--font-serif)', fontSize: '0.98rem', letterSpacing: '0.12em' }}>
+              {officer.name} × {partnerOfficer.name} · {dualSkill.hanja}
+            </div>
+            <h2>{dualSkill.name}</h2>
+            <p>“{dualSkill.cutinLineA}”</p>
+            <p style={{ color: '#c4edf7' }}>“{dualSkill.cutinLineB}”</p>
+          </div>
+          <div className="cutin-dual-heroine right">
+            <FullBodyStage officer={partnerOfficer} mirrored hideMist />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!ult) return null;
 

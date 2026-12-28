@@ -1,12 +1,12 @@
 /**
  * 《초한지 화영전(楚漢志 花影傳) ~패왕과 여걸의 천하쟁패록~》
- * 코에이(KOEI) 하이브리드 거점 정략 · 인연 · 전술 SRPG 핵심 타입 정의
+ * 코에이(KOEI) 정통 육성형 전술 SRPG · 2.5D 쿼터뷰 전장 핵심 타입 정의 (v2.0)
  */
 
 export type StatKey = 'ldr' | 'war' | 'int' | 'pol' | 'cha';
 
 export interface KoeiStats {
-  ldr: number; // 통솔: 부대 방어력·통제력
+  ldr: number; // 통솔: 부대 방어력·통제력·최대 병력
   war: number; // 무력: 물리 공격력·일기토 위력
   int: number; // 지력: 책략 위력·성공률·설전 논리력·최대 기력
   pol: number; // 정치: 내정 개발 효율·외교 타결률
@@ -54,6 +54,91 @@ export type StageBackdropKey =
 
 export type UltimateElement = 'plum' | 'azure_blade' | 'crimson_fire' | 'lotus_flute' | 'frost_jade' | 'hegemon_gold';
 
+// v2.0 쿼터뷰 방향 · 교전 각도 · 관직 · 장비 · 소모품 타입
+export type IsoDirection = 'NE' | 'SE' | 'SW' | 'NW';
+
+export type AttackAngleRelation = 'front' | 'flank' | 'back';
+
+export type CourtRankId = 'sima' | 'pianjiang' | 'zahao' | 'sifang' | 'dajiang';
+
+export type EquipmentSlot = 'weapon' | 'armor' | 'mount';
+
+export type ConsumableId = 'herb_pack' | 'clear_pill' | 'fire_oil' | 'field_ration' | 'promotion_seal';
+
+export interface EquipmentItem {
+  id: string;
+  name: string;
+  hanja: string;
+  slot: EquipmentSlot;
+  price: number;
+  bonus: Partial<KoeiStats>;
+  troopBonus?: number;
+  moveBonus?: number;
+  description: string;
+}
+
+export interface OfficerProgress {
+  officerId: string;
+  level: number; // 1~30
+  exp: number;   // 0~99 (100마다 즉시 레벨업)
+  rankId: CourtRankId;
+  classTier: 1 | 2 | 3;
+  troops: number;    // 현재 보유 실병력
+  maxTroops: number; // 관직·통솔·방어구·전직 합산 최대 지휘 병력
+  equipment: Partial<Record<EquipmentSlot, string>>;
+  weaponForge: number; // 0~5
+  armorForge: number;  // 0~5
+}
+
+export interface CaptiveRecord {
+  officerId: string;
+  capturedChapter: number;
+  capturedVia: 'duel' | 'battle' | 'persuade';
+  resistance: number; // 0~100 (낮을수록 황금 예우 성공 용이)
+}
+
+export interface DualBondSkill {
+  id: string;
+  partners: [string, string];
+  name: string;
+  hanja: string;
+  description: string;
+  element: UltimateElement;
+  range: number;
+  radius: number;
+  kind: 'aoe_crush' | 'aoe_fire' | 'aoe_freeze' | 'aoe_confuse' | 'aoe_heal';
+  powerTroops: number; // 실병력 기준 피해/회복량
+  cutinLineA: string;
+  cutinLineB: string;
+}
+
+export interface CombatPreview {
+  attackerUid: string;
+  defenderUid: string;
+  expectedDamage: number;
+  expectedCounter: number;
+  angle: AttackAngleRelation;
+  angleMult: number;
+  elevationDiff: number;
+  elevationMult: number;
+  classMult: number;
+  critChance: number;
+  canCounter: boolean;
+  expectedExp: number;
+  lethal: boolean;
+  captureChance: number;
+}
+
+export interface StageChestDef {
+  id: string;
+  x: number;
+  y: number;
+  gold: number;
+  consumableId?: ConsumableId;
+  equipmentId?: string;
+  label: string;
+}
+
 export interface UltimateSkill {
   id: string;
   name: string;
@@ -68,11 +153,11 @@ export interface UltimateSkill {
 }
 
 export interface OfficerLines {
-  deploy: string;   // 출전·선택 대사
-  attack: string;   // 공격·책략 대사
-  duelStart: string; // 일기토 개전 대사
+  deploy: string;      // 출전·선택 대사
+  attack: string;      // 공격·책략 대사
+  duelStart: string;   // 일기토 개전 대사
   debateStart: string; // 설전 개전 대사
-  victory: string;  // 승리·결산 대사
+  victory: string;     // 승리·결산 대사
 }
 
 export interface Officer {
@@ -142,16 +227,22 @@ export interface TacticalUnit {
   side: 'ally' | 'enemy';
   x: number;
   y: number;
-  hp: number;
-  maxHp: number;
+  hp: number;       // 실병력 (3,000 ~ 15,000명)
+  maxHp: number;    // 최대 실병력
   mp: number;
   maxMp: number;
   morale: number;   // 0~120
-  spirit: number;   // 투지 0~100 (100 도달 시 오의 발동)
+  spirit: number;   // 투지 0~100 (100 도달 시 오의, 70+ 인접 파트너 시 합체 오의)
   hasMoved: boolean;
   hasActed: boolean;
   statuses: Partial<Record<StatusEffect, number>>; // 남은 턴
   facing: 'left' | 'right';
+  isoFacing: IsoDirection; // 2.5D 쿼터뷰 4방향
+  level: number;
+  exp: number;
+  classTier: 1 | 2 | 3;
+  rankId: CourtRankId;
+  boss?: boolean;
 }
 
 export interface StageTacticalFeat {
@@ -168,7 +259,9 @@ export interface StageScriptDialogue {
 }
 
 export interface TacticalStageDef {
-  chapter: number; // 1~6
+  chapter: number; // 0: 연무장 수련전, 1~6: 정규 전역
+  isTraining?: boolean;
+  maxDeploySlots?: number;
   title: string;
   subtitle: string;
   locationName: string;
@@ -177,6 +270,13 @@ export interface TacticalStageDef {
   width: number;
   height: number;
   grid: TerrainType[][];
+  elevationGrid?: number[][]; // 0~2 고저차
+  chests?: StageChestDef[];
+  depotFood?: number; // 병참고 1곳당 약탈 군량
+  reinforcements?: Array<{
+    turn: number;
+    spawns: Array<{ officerId: string; x: number; y: number }>;
+  }>;
   maxTurns: number;
   victoryDesc: string;
   defeatDesc: string;
@@ -185,7 +285,7 @@ export interface TacticalStageDef {
   chuEnemies: Array<{ officerId: string; x: number; y: number; boss?: boolean }>;
   hanAllies: Array<{ officerId: string; x: number; y: number }>;
   hanEnemies: Array<{ officerId: string; x: number; y: number; boss?: boolean }>;
-  diplomacyTargetId: string; // 이 장에서 외교 설전으로 등용/약화 가능한 무장
+  diplomacyTargetId: string; // 외교/전장 회유 주요 무장
   introChu: StageScriptDialogue[];
   introHan: StageScriptDialogue[];
   outroChu: StageScriptDialogue[];
@@ -236,7 +336,7 @@ export interface DebateState {
   enemyMaxMental: number;
   allyHand: DebateCard[];
   enemyCard?: DebateCard;
-  purpose: 'diplomacy' | 'battle';
+  purpose: 'diplomacy' | 'battle' | 'prisoner';
   log: string[];
   finished: boolean;
   winner?: 'ally' | 'enemy' | 'draw';
@@ -261,6 +361,20 @@ export interface ChapterClearRecord {
   featAchieved: boolean;
 }
 
+export interface BattleSummaryPayload {
+  victory: boolean;
+  isTraining: boolean;
+  turns: number;
+  featAchieved: boolean;
+  foodSpent: number;
+  foodLooted: number;
+  goldLooted: number;
+  lootedConsumables: ConsumableId[];
+  lootedEquipmentIds: string[];
+  capturedOfficerIds: string[];
+  survivingUnits: Array<{ officerId: string; troops: number; level: number; exp: number }>;
+}
+
 export interface GameState {
   faction: PlayableFactionId;
   difficulty: DifficultyId;
@@ -275,6 +389,14 @@ export interface GameState {
   enemyMoralePenaltyNext: number;
   diplomacyDoneChapter: number[];
   tacticalLog: string[];
+  // v2.0 정통 육성 · 대장간 · 포로 · 합체 오의 확장 상태
+  officerProgress: Record<string, OfficerProgress>;
+  equipmentStock: Record<string, number>; // 미장착 대장간 장비 재고 수량
+  consumables: Record<ConsumableId, number>;
+  captives: CaptiveRecord[];
+  deployRoster: string[];
+  swornDualIds: string[];
+  fastCombat: boolean;
 }
 
 export interface SaveSlotMeta {

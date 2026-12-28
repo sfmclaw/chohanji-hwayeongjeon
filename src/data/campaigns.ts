@@ -558,6 +558,204 @@ export const CAMPAIGN_STAGES: TacticalStageDef[] = [
   },
 ];
 
+/**
+ * 지형 격자 기반 2.5D 아이소메트릭 고저차 맵(0~2) 생성
+ * 산악은 고도 2, 성채·삼림·병참고는 고도 1, 하천·교량·평원·화염은 고도 0, 산악 인접 초원은 언덕(고도 1)
+ */
+export function deriveElevationGrid(grid: TerrainType[][]): number[][] {
+  const h = grid.length;
+  const w = grid[0]?.length ?? 0;
+  return grid.map((row, y) =>
+    row.map((t, x) => {
+      if (t === 'mountain') return 2;
+      if (t === 'river' || t === 'bridge' || t === 'fire') return 0;
+      if (t === 'castle' || t === 'forest' || t === 'depot') return 1;
+      if (t === 'grass') {
+        const nearMtn = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+          const nx = x + dx;
+          const ny = y + dy;
+          return ny >= 0 && ny < h && nx >= 0 && nx < w && grid[ny][nx] === 'mountain';
+        });
+        return nearMtn ? 1 : 0;
+      }
+      return 0;
+    }),
+  );
+}
+
+const STAGE_META_V2: Record<number, Pick<TacticalStageDef, 'chests' | 'depotFood' | 'maxDeploySlots' | 'reinforcements'>> = {
+  1: {
+    depotFood: 320,
+    maxDeploySlots: 7,
+    chests: [
+      { id: 'ch1_chest_1', x: 5, y: 2, gold: 220, consumableId: 'herb_pack', label: '홍문 비약함' },
+      { id: 'ch1_chest_2', x: 10, y: 7, gold: 260, consumableId: 'promotion_seal', label: '함양 관인함' },
+    ],
+    reinforcements: [
+      { turn: 5, spawns: [{ officerId: 'zhonglimo', x: 11, y: 3 }] },
+    ],
+  },
+  2: {
+    depotFood: 340,
+    maxDeploySlots: 7,
+    chests: [
+      { id: 'ch2_chest_1', x: 4, y: 2, gold: 260, consumableId: 'fire_oil', label: '진창 화약함' },
+      { id: 'ch2_chest_2', x: 10, y: 6, gold: 280, equipmentId: 'wpn_iron_blade', label: '관중 무기고' },
+    ],
+    reinforcements: [
+      { turn: 4, spawns: [{ officerId: 'jibu', x: 11, y: 5 }] },
+    ],
+  },
+  3: {
+    depotFood: 360,
+    maxDeploySlots: 7,
+    chests: [
+      { id: 'ch3_chest_1', x: 0, y: 4, gold: 300, consumableId: 'field_ration', label: '수수 군량궤' },
+      { id: 'ch3_chest_2', x: 11, y: 5, gold: 320, consumableId: 'promotion_seal', label: '팽성 병부함' },
+    ],
+    reinforcements: [
+      { turn: 4, spawns: [{ officerId: 'fankuai', x: 11, y: 2 }] },
+    ],
+  },
+  4: {
+    depotFood: 380,
+    maxDeploySlots: 7,
+    chests: [
+      { id: 'ch4_chest_1', x: 0, y: 4, gold: 320, equipmentId: 'arm_iron_scale', label: '정형 갑주함' },
+      { id: 'ch4_chest_2', x: 5, y: 7, gold: 300, consumableId: 'clear_pill', label: '황하 의약궤' },
+    ],
+    reinforcements: [
+      { turn: 5, spawns: [{ officerId: 'pengyue', x: 11, y: 3 }] },
+    ],
+  },
+  5: {
+    depotFood: 400,
+    maxDeploySlots: 7,
+    chests: [
+      { id: 'ch5_chest_1', x: 0, y: 4, gold: 340, consumableId: 'promotion_seal', label: '유수 봉인함' },
+      { id: 'ch5_chest_2', x: 5, y: 8, gold: 360, equipmentId: 'mnt_scout_pony', label: '북방 마구함' },
+    ],
+    reinforcements: [
+      { turn: 5, spawns: [{ officerId: 'yingbu', x: 11, y: 2 }, { officerId: 'caocan', x: 11, y: 4 }] },
+    ],
+  },
+  6: {
+    depotFood: 420,
+    maxDeploySlots: 8,
+    chests: [
+      { id: 'ch6_chest_1', x: 0, y: 4, gold: 450, consumableId: 'herb_pack', label: '해하 비보함' },
+      { id: 'ch6_chest_2', x: 11, y: 4, gold: 450, consumableId: 'fire_oil', label: '오강 신기함' },
+      { id: 'ch6_chest_3', x: 5, y: 3, gold: 500, consumableId: 'promotion_seal', label: '천명 옥함' },
+    ],
+    reinforcements: [
+      { turn: 5, spawns: [{ officerId: 'fankuai', x: 1, y: 1 }, { officerId: 'longju', x: 10, y: 1 }] },
+    ],
+  },
+};
+
+// 전 6장에 v2.0 고저차·보물상자·증원 메타데이터 주입
+for (const st of CAMPAIGN_STAGES) {
+  const extra = STAGE_META_V2[st.chapter];
+  st.elevationGrid = deriveElevationGrid(st.grid);
+  if (extra) {
+    st.chests = extra.chests;
+    st.depotFood = extra.depotFood;
+    st.maxDeploySlots = extra.maxDeploySlots;
+    st.reinforcements = extra.reinforcements;
+  }
+}
+
+/**
+ * 제0장: 본영 연무장 모의 수련전 (반복 플레이용 EXP · 군자금 · 전직인수 파밍)
+ */
+const TRAINING_GRID = parseGrid([
+  'MMFFPPPPMMCC',
+  'MFFPGGGGPPCC',
+  'FFPPDGGPPPDF',
+  'GPPPPGGPPPPG',
+  'GPPPGGGGPPPG',
+  'FFGGFPPFGGFF',
+  'PGGPGGGGPGGP',
+  'PPGPFPPFPGPP',
+  'CCPPGGGGPPPP',
+  'CCMMFFFFPPMM',
+]);
+
+export const TRAINING_STAGE: TacticalStageDef = {
+  chapter: 0,
+  isTraining: true,
+  maxDeploySlots: 6,
+  title: '연무장: 군막 합동 수련전',
+  subtitle: '실전 감각과 경험치·전직인수를 쌓는 반복 모의 전역',
+  locationName: '본영 연무장',
+  mapX: 50,
+  mapY: 50,
+  width: 12,
+  height: 10,
+  grid: TRAINING_GRID,
+  elevationGrid: deriveElevationGrid(TRAINING_GRID),
+  depotFood: 300,
+  chests: [
+    { id: 'tr_chest_1', x: 4, y: 2, gold: 200, consumableId: 'herb_pack', label: '수련 약초궤' },
+    { id: 'tr_chest_2', x: 10, y: 2, gold: 240, consumableId: 'promotion_seal', label: '교관 인수함' },
+  ],
+  maxTurns: 10,
+  victoryDesc: '연무장 교관 부대 제압 또는 총대장 격파',
+  defeatDesc: '아군 전멸 또는 10턴 초과',
+  feat: {
+    id: 'feat_training',
+    title: '일취월장 연무',
+    description: '6턴 이내에 교관진을 제압하면 전직인수 + 군자금 추가 포상',
+    rewardGold: 280,
+  },
+  chuAllies: [
+    { officerId: 'xiangyu', x: 2, y: 8 },
+    { officerId: 'yuji', x: 3, y: 7 },
+    { officerId: 'xiangxue', x: 4, y: 7 },
+    { officerId: 'fanling', x: 2, y: 6 },
+    { officerId: 'yulian', x: 1, y: 7 },
+    { officerId: 'jibu', x: 3, y: 6 },
+  ],
+  chuEnemies: [
+    { officerId: 'zhanghan', x: 9, y: 1, boss: true },
+    { officerId: 'yingyinman', x: 8, y: 2 },
+    { officerId: 'baqinger', x: 7, y: 2 },
+    { officerId: 'tianliuer', x: 9, y: 3 },
+    { officerId: 'weitai', x: 6, y: 3 },
+  ],
+  hanAllies: [
+    { officerId: 'liubang', x: 2, y: 8 },
+    { officerId: 'lvzhi', x: 3, y: 7 },
+    { officerId: 'xufu', x: 2, y: 6 },
+    { officerId: 'qiji', x: 1, y: 7 },
+    { officerId: 'lvxu', x: 4, y: 7 },
+    { officerId: 'fankuai', x: 3, y: 6 },
+  ],
+  hanEnemies: [
+    { officerId: 'zhanghan', x: 9, y: 1, boss: true },
+    { officerId: 'yingyinman', x: 8, y: 2 },
+    { officerId: 'baqinger', x: 7, y: 2 },
+    { officerId: 'tianliuer', x: 9, y: 3 },
+    { officerId: 'weitai', x: 6, y: 3 },
+  ],
+  diplomacyTargetId: 'weitai',
+  introChu: [
+    { speakerId: 'yuji', text: '출진 전 연무장에서 합을 맞춰 병력을 다지고 새 무장들의 실력을 키워 두시지요.' },
+    { speakerId: 'xiangxue', text: '측면과 배후 기습, 고지대 사격의 감각을 오늘 확실히 익히겠다!' },
+  ],
+  introHan: [
+    { speakerId: 'lvzhi', text: '새로 합류한 여걸들과 함께 실전 모의훈련을 진행합니다. 상자 속 전직인수도 챙기십시오.' },
+    { speakerId: 'xufu', text: '지형의 고저차와 4방향 기습을 몸에 익히면 어떤 강적도 두렵지 않습니다.' },
+  ],
+  outroChu: [
+    { speakerId: 'xiangyu', text: '좋다! 전군의 기세가 하늘을 찌르는구나. 이제 본 전역으로 나아가자!' },
+  ],
+  outroHan: [
+    { speakerId: 'liubang', text: '다들 훌륭했소! 군막으로 돌아가 병력을 보충하고 장비를 다듬읍시다!' },
+  ],
+};
+
 export function getStageByChapter(chapter: number): TacticalStageDef {
+  if (chapter === 0) return TRAINING_STAGE;
   return CAMPAIGN_STAGES.find((s) => s.chapter === chapter) ?? CAMPAIGN_STAGES[0];
 }

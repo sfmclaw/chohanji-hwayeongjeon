@@ -1,11 +1,25 @@
+import { getStageByChapter } from '../data/campaigns';
 import { ALL_OFFICERS, OFFICER_MAP } from '../data/officers';
+import {
+  CLASS_PROMOTION_COSTS,
+  CONSUMABLE_MAP,
+  COURT_RANK_MAP,
+  DUAL_SKILL_MAP,
+  EQUIPMENT_MAP,
+  FORGE_COSTS,
+  getClassTierDef,
+  getNextCourtRank,
+  MAX_FORGE_LEVEL,
+} from '../data/progression';
 import { TREASURE_MAP } from '../data/treasures';
 import type {
   BondState,
+  ConsumableId,
   DifficultyId,
   DomesticState,
   GameState,
   KoeiStats,
+  OfficerProgress,
   PlayableFactionId,
 } from '../types/game';
 
@@ -16,25 +30,123 @@ export const BOND_LEVEL_LABELS: Record<1 | 2 | 3 | 4, string> = {
   4: '천명지교(天命之交)',
 };
 
+export function computeMaxTroops(
+  officerId: string,
+  progress: Pick<OfficerProgress, 'level' | 'rankId' | 'classTier' | 'equipment' | 'armorForge'>,
+  training = 55,
+): number {
+  const off = OFFICER_MAP[officerId];
+  if (!off) return 3500;
+  const rank = COURT_RANK_MAP[progress.rankId] ?? COURT_RANK_MAP.sima;
+  const tierDef = getClassTierDef(off.unitClass, progress.classTier);
+  const armorItem = progress.equipment.armor ? EQUIPMENT_MAP[progress.equipment.armor] : undefined;
+  const base =
+    rank.maxTroops +
+    Math.round(off.stats.ldr * 6) +
+    (progress.level - 1) * 110 +
+    (armorItem?.troopBonus ?? 0) +
+    progress.armorForge * 220 +
+    tierDef.troopBonus +
+    Math.round((training - 50) * 8);
+  return Math.max(2500, Math.min(15000, base));
+}
+
+export function createDefaultOfficerProgress(officerId: string, training = 55): OfficerProgress {
+  const draft: OfficerProgress = {
+    officerId,
+    level: 1,
+    exp: 0,
+    rankId: 'sima',
+    classTier: 1,
+    troops: 3500,
+    maxTroops: 3500,
+    equipment: {},
+    weaponForge: 0,
+    armorForge: 0,
+  };
+  const maxTroops = computeMaxTroops(officerId, draft, training);
+  return { ...draft, troops: maxTroops, maxTroops };
+}
+
+export function createAllInitialProgress(training = 55): Record<string, OfficerProgress> {
+  const map: Record<string, OfficerProgress> = {};
+  for (const off of ALL_OFFICERS) {
+    map[off.id] = createDefaultOfficerProgress(off.id, training);
+  }
+  return map;
+}
+
+export function getMountMoveBonus(progress?: OfficerProgress): number {
+  if (!progress?.equipment.mount) return 0;
+  return EQUIPMENT_MAP[progress.equipment.mount]?.moveBonus ?? 0;
+}
+
 export function getEffectiveStats(
   officerId: string,
   equippedTreasures: Record<string, string> = {},
+  officerProgressMap: Record<string, OfficerProgress> = {},
 ): KoeiStats {
   const officer = OFFICER_MAP[officerId];
   if (!officer) {
     return { ldr: 50, war: 50, int: 50, pol: 50, cha: 50 };
   }
   const base = { ...officer.stats };
+
+  // 전용 명보물 보너스
   const tId = equippedTreasures[officerId];
   const treasure = tId ? TREASURE_MAP[tId] : undefined;
   if (treasure) {
-    if (treasure.bonus.ldr) base.ldr = Math.min(115, base.ldr + treasure.bonus.ldr);
-    if (treasure.bonus.war) base.war = Math.min(115, base.war + treasure.bonus.war);
-    if (treasure.bonus.int) base.int = Math.min(115, base.int + treasure.bonus.int);
-    if (treasure.bonus.pol) base.pol = Math.min(115, base.pol + treasure.bonus.pol);
-    if (treasure.bonus.cha) base.cha = Math.min(115, base.cha + treasure.bonus.cha);
+    if (treasure.bonus.ldr) base.ldr += treasure.bonus.ldr;
+    if (treasure.bonus.war) base.war += treasure.bonus.war;
+    if (treasure.bonus.int) base.int += treasure.bonus.int;
+    if (treasure.bonus.pol) base.pol += treasure.bonus.pol;
+    if (treasure.bonus.cha) base.cha += treasure.bonus.cha;
   }
-  return base;
+
+  // 레벨 · 관직 · 대장간 장비 · 단조 보너스
+  const prog = officerProgressMap[officerId];
+  if (prog) {
+    const lvBonus = Math.floor((prog.level - 1) * 0.8);
+    base.ldr += lvBonus;
+    base.war += lvBonus;
+    base.int += lvBonus;
+    base.pol += Math.floor((prog.level - 1) * 0.5);
+    base.cha += Math.floor((prog.level - 1) * 0.5);
+
+    const rank = COURT_RANK_MAP[prog.rankId];
+    if (rank?.bonus) {
+      if (rank.bonus.ldr) base.ldr += rank.bonus.ldr;
+      if (rank.bonus.war) base.war += rank.bonus.war;
+      if (rank.bonus.int) base.int += rank.bonus.int;
+    }
+
+    (['weapon', 'armor', 'mount'] as const).forEach((slot) => {
+      const eqId = prog.equipment[slot];
+      const eq = eqId ? EQUIPMENT_MAP[eqId] : undefined;
+      if (!eq) return;
+      if (eq.bonus.ldr) base.ldr += eq.bonus.ldr;
+      if (eq.bonus.war) base.war += eq.bonus.war;
+      if (eq.bonus.int) base.int += eq.bonus.int;
+      if (eq.bonus.pol) base.pol += eq.bonus.pol;
+      if (eq.bonus.cha) base.cha += eq.bonus.cha;
+    });
+
+    if (prog.weaponForge > 0) {
+      base.war += prog.weaponForge * 3;
+      base.int += prog.weaponForge * 2;
+    }
+    if (prog.armorForge > 0) {
+      base.ldr += prog.armorForge * 3;
+    }
+  }
+
+  return {
+    ldr: Math.min(130, base.ldr),
+    war: Math.min(130, base.war),
+    int: Math.min(130, base.int),
+    pol: Math.min(130, base.pol),
+    cha: Math.min(130, base.cha),
+  };
 }
 
 export function getBondLevel(points: number): 1 | 2 | 3 | 4 {
@@ -76,7 +188,7 @@ export function createInitialGameState(
   const initialOfficers = ALL_OFFICERS.filter((o) => o.faction === faction);
   const recruitedIds = initialOfficers.map((o) => o.id);
 
-  // 각 진영 소속 전용 보물 기본 보유 및 장착
+  // 각 진영 소속 전용 명보물 기본 보유 및 장착
   const ownedTreasureIds: string[] = [];
   const equippedTreasures: Record<string, string> = {};
   for (const off of initialOfficers) {
@@ -100,9 +212,9 @@ export function createInitialGameState(
   }
 
   const domestic: DomesticState = {
-    gold: difficulty === 'story' ? 1200 : difficulty === 'koei' ? 900 : 720,
-    food: difficulty === 'story' ? 1600 : difficulty === 'koei' ? 1200 : 950,
-    reserveTroops: difficulty === 'story' ? 2800 : difficulty === 'koei' ? 2200 : 1800,
+    gold: difficulty === 'story' ? 1800 : difficulty === 'koei' ? 1350 : 1000,
+    food: difficulty === 'story' ? 2600 : difficulty === 'koei' ? 2000 : 1550,
+    reserveTroops: difficulty === 'story' ? 5500 : difficulty === 'koei' ? 4200 : 3000,
     commerce: 48,
     agriculture: 50,
     order: 62,
@@ -110,6 +222,13 @@ export function createInitialGameState(
     actionPoints: 4,
     maxActionPoints: 4,
   };
+
+  const stage1 = getStageByChapter(1);
+  const initialDeploy = (faction === 'chu' ? stage1.chuAllies : stage1.hanAllies)
+    .map((a) => a.officerId)
+    .filter((id) => recruitedIds.includes(id));
+
+  const officerProgress = createAllInitialProgress(domestic.training);
 
   return {
     faction,
@@ -126,9 +245,62 @@ export function createInitialGameState(
     diplomacyDoneChapter: [],
     tacticalLog: [
       faction === 'chu'
-        ? '기원전 206년, 서초 패왕군이 함양과 홍문연의 주도권을 쥐기 위해 정청을 열었습니다.'
-        : '기원전 206년, 한 천명군이 패상에서 백성의 민심을 모아 새 제국의 기틀을 다집니다.',
+        ? '기원전 206년, 서초 패왕군이 함양 군막 본영을 열었습니다. 출진 편성과 대장간 정비 후 출진하십시오.'
+        : '기원전 206년, 한 천명군이 패상 군막 본영을 열었습니다. 군량을 비축하고 정예 여걸들을 육성하십시오.',
     ],
+    officerProgress,
+    equipmentStock: { wpn_iron_blade: 1, arm_leather: 1 },
+    consumables: {
+      herb_pack: 2,
+      clear_pill: 1,
+      fire_oil: 1,
+      field_ration: 1,
+      promotion_seal: 1,
+    },
+    captives: [],
+    deployRoster: initialDeploy.length > 0 ? initialDeploy : recruitedIds.slice(0, 7),
+    swornDualIds: [],
+    fastCombat: false,
+  };
+}
+
+/**
+ * 구버전(v1) 세이브 안전 마이그레이션
+ */
+export function ensureGameStateV2(raw: Partial<GameState> & Pick<GameState, 'faction'>): GameState {
+  const base = createInitialGameState(raw.faction, raw.difficulty ?? 'koei');
+  const training = raw.domestic?.training ?? base.domestic.training;
+  const mergedProgress = createAllInitialProgress(training);
+  if (raw.officerProgress) {
+    for (const [id, p] of Object.entries(raw.officerProgress)) {
+      const def = mergedProgress[id] ?? createDefaultOfficerProgress(id, training);
+      mergedProgress[id] = {
+        ...def,
+        ...p,
+        equipment: p.equipment ?? {},
+      };
+      mergedProgress[id].maxTroops = computeMaxTroops(id, mergedProgress[id], training);
+      mergedProgress[id].troops = Math.min(mergedProgress[id].maxTroops, Math.max(0, mergedProgress[id].troops));
+    }
+  }
+  const recruitedIds = raw.recruitedIds ?? base.recruitedIds;
+  const deployRoster =
+    raw.deployRoster && raw.deployRoster.length > 0
+      ? raw.deployRoster.filter((id) => recruitedIds.includes(id))
+      : base.deployRoster.filter((id) => recruitedIds.includes(id));
+
+  return {
+    ...base,
+    ...raw,
+    domestic: { ...base.domestic, ...(raw.domestic ?? {}) },
+    bonds: { ...base.bonds, ...(raw.bonds ?? {}) },
+    officerProgress: mergedProgress,
+    equipmentStock: raw.equipmentStock ?? base.equipmentStock,
+    consumables: { ...base.consumables, ...(raw.consumables ?? {}) },
+    captives: raw.captives ?? [],
+    deployRoster: deployRoster.length > 0 ? deployRoster : recruitedIds.slice(0, 7),
+    swornDualIds: raw.swornDualIds ?? [],
+    fastCombat: raw.fastCombat ?? false,
   };
 }
 
@@ -139,16 +311,20 @@ export interface DomesticResult {
   message: string;
 }
 
+function appendLog(state: GameState, message: string): string[] {
+  return [message, ...state.tacticalLog].slice(0, 16);
+}
+
 export function executeDomesticCommand(
   state: GameState,
   command: DomesticCommandId,
   officerId: string,
 ): DomesticResult {
   if (state.domestic.actionPoints <= 0) {
-    return { nextState: state, message: '남은 명령서(AP)가 없습니다. 출진하거나 다음 장을 진행하세요.' };
+    return { nextState: state, message: '남은 명령서(AP)가 없습니다. 군막 정비 후 출진하십시오.' };
   }
   const officer = OFFICER_MAP[officerId];
-  const stats = getEffectiveStats(officerId, state.equippedTreasures);
+  const stats = getEffectiveStats(officerId, state.equippedTreasures, state.officerProgress);
   const sealOwned = state.ownedTreasureIds.includes('imperial_seal');
   const ledgerOwned = state.ownedTreasureIds.includes('cinnabar_ledger');
   const xiaoheBonus = officerId === 'xiaohe' ? 1.3 : 1;
@@ -160,33 +336,33 @@ export function executeDomesticCommand(
   if (command === 'commerce') {
     const merchantMult = officerId === 'baqinger' ? 1.25 : officerId === 'huanchuji' ? 1.22 : 1;
     const ledgerMult = ledgerOwned ? 1.12 : 1;
-    const goldGain = Math.floor((120 + stats.pol * 2.4) * sealMult * merchantMult * ledgerMult * xiaoheBonus * lvzhiBonus);
+    const goldGain = Math.floor((140 + stats.pol * 2.8) * sealMult * merchantMult * ledgerMult * xiaoheBonus * lvzhiBonus);
     nextDomestic.gold += goldGain;
     nextDomestic.commerce = Math.min(100, nextDomestic.commerce + Math.round(6 + stats.pol * 0.08));
-    message = `${officer?.name ?? officerId}이(가) 상업을 개발해 군자금 +${goldGain}냥을 확보했습니다.`;
+    message = `${officer?.name ?? officerId}이(가) 상업을 진흥해 군자금 +${goldGain}냥을 확보했습니다.`;
   } else if (command === 'agriculture') {
     const farmMult = officerId === 'boji' ? 1.2 : 1;
-    const foodGain = Math.floor((180 + stats.pol * 2.8) * sealMult * farmMult * xiaoheBonus);
+    const foodGain = Math.floor((240 + stats.pol * 3.5) * sealMult * farmMult * xiaoheBonus);
     nextDomestic.food += foodGain;
     nextDomestic.agriculture = Math.min(100, nextDomestic.agriculture + Math.round(7 + stats.pol * 0.08));
     message = `${officer?.name ?? officerId}이(가) 둔전을 개간해 군량 +${foodGain}석을 비축했습니다.`;
   } else if (command === 'recruit') {
-    const troopGain = Math.floor((250 + stats.cha * 3.5) * sealMult);
+    const troopGain = Math.floor((900 + stats.cha * 9.5) * sealMult);
     nextDomestic.reserveTroops += troopGain;
-    nextDomestic.training = Math.min(100, nextDomestic.training + Math.round(8 + stats.ldr * 0.07));
-    message = `${officer?.name ?? officerId}의 명망으로 예비병 +${troopGain}명 징병 · 훈련도가 상승했습니다.`;
+    nextDomestic.training = Math.min(100, nextDomestic.training + Math.round(7 + stats.ldr * 0.06));
+    message = `${officer?.name ?? officerId}의 명망으로 예비병 +${troopGain.toLocaleString()}명 징병 · 훈련도 상승.`;
   } else {
     const orderGain = Math.round((8 + stats.cha * 0.1 + stats.pol * 0.08) * sealMult * lvzhiBonus);
     nextDomestic.order = Math.min(100, nextDomestic.order + orderGain);
-    nextDomestic.gold += 80;
-    message = `${officer?.name ?? officerId}이(가) 치안을 순찰해 민심 +${orderGain} · 세수 +80냥을 거두었습니다.`;
+    nextDomestic.gold += 110;
+    message = `${officer?.name ?? officerId}이(가) 치안을 순찰해 민심 +${orderGain} · 세수 +110냥을 거두었습니다.`;
   }
 
   return {
     nextState: {
       ...state,
       domestic: nextDomestic,
-      tacticalLog: [message, ...state.tacticalLog].slice(0, 12),
+      tacticalLog: appendLog(state, message),
     },
     message,
   };
@@ -199,7 +375,6 @@ export function equipTreasure(
 ): GameState {
   if (!state.ownedTreasureIds.includes(treasureId)) return state;
   const nextEquipped = { ...state.equippedTreasures };
-  // 다른 무장이 이미 착용 중이면 해제 후 이전
   for (const [owner, tid] of Object.entries(nextEquipped)) {
     if (tid === treasureId) delete nextEquipped[owner];
   }
@@ -209,9 +384,441 @@ export function equipTreasure(
   return {
     ...state,
     equippedTreasures: nextEquipped,
-    tacticalLog: [
-      `${o?.name ?? officerId}에게 명보물 「${t?.name ?? treasureId}」을(를) 하사했습니다.`,
-      ...state.tacticalLog,
-    ].slice(0, 12),
+    tacticalLog: appendLog(state, `${o?.name ?? officerId}에게 명보물 「${t?.name ?? treasureId}」을(를) 하사했습니다.`),
+  };
+}
+
+/**
+ * 자유 출진 슬롯 편성 토글 (최소 1인 유지)
+ */
+export function toggleDeployOfficer(state: GameState, officerId: string, maxSlots = 7): DomesticResult {
+  if (!state.recruitedIds.includes(officerId)) {
+    return { nextState: state, message: '아직 휘하에 합류하지 않은 무장입니다.' };
+  }
+  const offName = OFFICER_MAP[officerId]?.name ?? officerId;
+  const exists = state.deployRoster.includes(officerId);
+  if (exists) {
+    if (state.deployRoster.length <= 1) {
+      return { nextState: state, message: '최소 1개 부대는 출진 편성에 남아야 합니다.' };
+    }
+    const nextRoster = state.deployRoster.filter((id) => id !== officerId);
+    const msg = `${offName} 부대를 출진 명단에서 대기 편성으로 돌렸습니다.`;
+    return { nextState: { ...state, deployRoster: nextRoster, tacticalLog: appendLog(state, msg) }, message: msg };
+  }
+  if (state.deployRoster.length >= maxSlots) {
+    return { nextState: state, message: `출진 슬롯이 가득 찼습니다. (최대 ${maxSlots}부대)` };
+  }
+  const nextRoster = [...state.deployRoster, officerId];
+  const msg = `${offName} 부대를 출진 선봉 명단에 편성했습니다! (${nextRoster.length}/${maxSlots})`;
+  return { nextState: { ...state, deployRoster: nextRoster, tacticalLog: appendLog(state, msg) }, message: msg };
+}
+
+/**
+ * 개별 무장 손실 병력 충원 (예비병 우선 소모: 100명당 금 8냥, 긴급 모병: 100명당 금 18냥)
+ */
+export function replenishOfficerTroops(state: GameState, officerId: string): DomesticResult {
+  const prog = state.officerProgress[officerId] ?? createDefaultOfficerProgress(officerId, state.domestic.training);
+  const maxTroops = computeMaxTroops(officerId, prog, state.domestic.training);
+  const missing = maxTroops - prog.troops;
+  if (missing <= 0) {
+    return { nextState: state, message: `${OFFICER_MAP[officerId]?.name ?? officerId} 부대는 이미 만병 상태입니다.` };
+  }
+  const fromReserve = Math.min(missing, state.domestic.reserveTroops);
+  const needGoldReserve = Math.ceil((fromReserve / 100) * 8);
+  const emergencyNeeded = missing - fromReserve;
+  const needGoldEmergency = Math.ceil((emergencyNeeded / 100) * 18);
+  const totalCost = needGoldReserve + needGoldEmergency;
+
+  let actualFill = missing;
+  let usedReserve = fromReserve;
+  let usedGold = totalCost;
+
+  if (state.domestic.gold < totalCost) {
+    // 가진 군자금 한도 내에서 부분 충원
+    const maxReserveFill = Math.min(fromReserve, Math.floor((state.domestic.gold / 8) * 100));
+    if (maxReserveFill > 0) {
+      actualFill = maxReserveFill;
+      usedReserve = maxReserveFill;
+      usedGold = Math.ceil((maxReserveFill / 100) * 8);
+    } else {
+      const emerFill = Math.floor((state.domestic.gold / 18) * 100);
+      if (emerFill <= 0) {
+        return { nextState: state, message: '군자금이 부족하여 병력을 충원할 수 없습니다.' };
+      }
+      actualFill = Math.min(missing, emerFill);
+      usedReserve = 0;
+      usedGold = Math.ceil((actualFill / 100) * 18);
+    }
+  }
+
+  const nextProg: OfficerProgress = {
+    ...prog,
+    maxTroops,
+    troops: Math.min(maxTroops, prog.troops + actualFill),
+  };
+  const msg = `${OFFICER_MAP[officerId]?.name ?? officerId} 부대 +${actualFill.toLocaleString()}명 충원 (군자금 -${usedGold}냥${usedReserve > 0 ? `, 예비병 -${usedReserve.toLocaleString()}명` : ''}).`;
+  return {
+    nextState: {
+      ...state,
+      domestic: {
+        ...state.domestic,
+        gold: Math.max(0, state.domestic.gold - usedGold),
+        reserveTroops: Math.max(0, state.domestic.reserveTroops - usedReserve),
+      },
+      officerProgress: {
+        ...state.officerProgress,
+        [officerId]: nextProg,
+      },
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
+  };
+}
+
+export function replenishAllDeployedTroops(state: GameState): DomesticResult {
+  let curr = state;
+  let filledCount = 0;
+  for (const oid of state.deployRoster) {
+    const p = curr.officerProgress[oid];
+    const maxT = p ? computeMaxTroops(oid, p, curr.domestic.training) : 3500;
+    if (p && p.troops < maxT) {
+      const res = replenishOfficerTroops(curr, oid);
+      if (res.nextState !== curr) {
+        curr = res.nextState;
+        filledCount += 1;
+      }
+    }
+  }
+  const msg =
+    filledCount > 0
+      ? `출진 부대 ${filledCount}기를 일괄 충원 완료했습니다!`
+      : '모든 출진 부대가 이미 만병이거나 군자금이 부족합니다.';
+  return { nextState: { ...curr, tacticalLog: appendLog(curr, msg) }, message: msg };
+}
+
+/**
+ * 대장간 장비 구매 / 장착 / +1~+5 담금질 강화
+ */
+export function buyEquipment(state: GameState, itemId: string): DomesticResult {
+  const item = EQUIPMENT_MAP[itemId];
+  if (!item) return { nextState: state, message: '존재하지 않는 장비입니다.' };
+  if (state.domestic.gold < item.price) {
+    return { nextState: state, message: `군자금이 부족합니다. (필요: ${item.price}냥)` };
+  }
+  const msg = `대장간에서 「${item.name}」을(를) 구매했습니다. (군자금 -${item.price}냥)`;
+  return {
+    nextState: {
+      ...state,
+      domestic: { ...state.domestic, gold: state.domestic.gold - item.price },
+      equipmentStock: {
+        ...state.equipmentStock,
+        [itemId]: (state.equipmentStock[itemId] ?? 0) + 1,
+      },
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
+  };
+}
+
+export function equipBlacksmithItem(state: GameState, officerId: string, itemId: string): DomesticResult {
+  const item = EQUIPMENT_MAP[itemId];
+  if (!item) return { nextState: state, message: '존재하지 않는 장비입니다.' };
+  if ((state.equipmentStock[itemId] ?? 0) <= 0) {
+    return { nextState: state, message: '보유 중인 미장착 장비 재고가 없습니다.' };
+  }
+  const prog = state.officerProgress[officerId] ?? createDefaultOfficerProgress(officerId, state.domestic.training);
+  const prevItemId = prog.equipment[item.slot];
+  const nextStock = { ...state.equipmentStock, [itemId]: state.equipmentStock[itemId] - 1 };
+  if (prevItemId) {
+    nextStock[prevItemId] = (nextStock[prevItemId] ?? 0) + 1;
+  }
+  const nextEquip = { ...prog.equipment, [item.slot]: itemId };
+  const nextProgDraft: OfficerProgress = {
+    ...prog,
+    equipment: nextEquip,
+    weaponForge: item.slot === 'weapon' && prevItemId !== itemId ? 0 : prog.weaponForge,
+    armorForge: item.slot === 'armor' && prevItemId !== itemId ? 0 : prog.armorForge,
+  };
+  const maxTroops = computeMaxTroops(officerId, nextProgDraft, state.domestic.training);
+  nextProgDraft.maxTroops = maxTroops;
+  if (nextProgDraft.troops > maxTroops) nextProgDraft.troops = maxTroops;
+
+  const msg = `${OFFICER_MAP[officerId]?.name ?? officerId}에게 「${item.name}」을(를) 장착했습니다.`;
+  return {
+    nextState: {
+      ...state,
+      equipmentStock: nextStock,
+      officerProgress: { ...state.officerProgress, [officerId]: nextProgDraft },
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
+  };
+}
+
+export function forgeOfficerEquipment(
+  state: GameState,
+  officerId: string,
+  slot: 'weapon' | 'armor',
+): DomesticResult {
+  const prog = state.officerProgress[officerId] ?? createDefaultOfficerProgress(officerId, state.domestic.training);
+  const eqId = prog.equipment[slot];
+  if (!eqId) {
+    return { nextState: state, message: `먼저 ${slot === 'weapon' ? '무기' : '갑옷'}를 장착해야 단조할 수 있습니다.` };
+  }
+  const currLv = slot === 'weapon' ? prog.weaponForge : prog.armorForge;
+  if (currLv >= MAX_FORGE_LEVEL) {
+    return { nextState: state, message: `이미 최고 단계(+${MAX_FORGE_LEVEL})까지 단조되었습니다.` };
+  }
+  const cost = FORGE_COSTS[currLv];
+  if (state.domestic.gold < cost) {
+    return { nextState: state, message: `단조 군자금이 부족합니다. (필요: ${cost}냥)` };
+  }
+  const nextProg: OfficerProgress = {
+    ...prog,
+    weaponForge: slot === 'weapon' ? currLv + 1 : prog.weaponForge,
+    armorForge: slot === 'armor' ? currLv + 1 : prog.armorForge,
+  };
+  const maxTroops = computeMaxTroops(officerId, nextProg, state.domestic.training);
+  nextProg.maxTroops = maxTroops;
+  if (slot === 'armor') {
+    nextProg.troops = Math.min(maxTroops, nextProg.troops + 220);
+  }
+  const item = EQUIPMENT_MAP[eqId];
+  const msg = `${OFFICER_MAP[officerId]?.name ?? officerId}의 「${item?.name ?? eqId}」 담금질 성공! (+${currLv + 1}, 금 -${cost}냥)`;
+  return {
+    nextState: {
+      ...state,
+      domestic: { ...state.domestic, gold: state.domestic.gold - cost },
+      officerProgress: { ...state.officerProgress, [officerId]: nextProg },
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
+  };
+}
+
+export function buyConsumable(state: GameState, consumableId: ConsumableId, qty = 1): DomesticResult {
+  const def = CONSUMABLE_MAP[consumableId];
+  const totalCost = def.price * qty;
+  if (state.domestic.gold < totalCost) {
+    return { nextState: state, message: `군자금이 부족합니다. (필요: ${totalCost}냥)` };
+  }
+  const msg = `군수고에서 ${def.name} ${qty}개 구매 완료 (군자금 -${totalCost}냥).`;
+  return {
+    nextState: {
+      ...state,
+      domestic: { ...state.domestic, gold: state.domestic.gold - totalCost },
+      consumables: {
+        ...state.consumables,
+        [consumableId]: (state.consumables[consumableId] ?? 0) + qty,
+      },
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
+  };
+}
+
+/**
+ * 5단계 관직 승진 & 9병과 × 3단 전직
+ */
+export function promoteOfficerRank(state: GameState, officerId: string): DomesticResult {
+  const prog = state.officerProgress[officerId] ?? createDefaultOfficerProgress(officerId, state.domestic.training);
+  const nextRank = getNextCourtRank(prog.rankId);
+  if (!nextRank) {
+    return { nextState: state, message: '이미 최고 관직(대장군 · 대군사)에 올랐습니다.' };
+  }
+  if (prog.level < nextRank.minLevel) {
+    return { nextState: state, message: `Lv.${nextRank.minLevel} 이상이어야 ${nextRank.title}(으)로 승진할 수 있습니다.` };
+  }
+  if (state.domestic.gold < nextRank.costGold) {
+    return { nextState: state, message: `관직 하사 군자금이 부족합니다. (필요: ${nextRank.costGold}냥)` };
+  }
+  const nextProg: OfficerProgress = { ...prog, rankId: nextRank.id };
+  const maxTroops = computeMaxTroops(officerId, nextProg, state.domestic.training);
+  nextProg.maxTroops = maxTroops;
+  nextProg.troops = Math.min(maxTroops, prog.troops + 600);
+  const msg = `${OFFICER_MAP[officerId]?.name ?? officerId}이(가) 「${nextRank.title}」(으)로 승진! 최대 병력 ${maxTroops.toLocaleString()}명!`;
+  return {
+    nextState: {
+      ...state,
+      domestic: { ...state.domestic, gold: state.domestic.gold - nextRank.costGold },
+      officerProgress: { ...state.officerProgress, [officerId]: nextProg },
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
+  };
+}
+
+export function promoteOfficerClass(state: GameState, officerId: string): DomesticResult {
+  const off = OFFICER_MAP[officerId];
+  if (!off) return { nextState: state, message: '알 수 없는 무장입니다.' };
+  const prog = state.officerProgress[officerId] ?? createDefaultOfficerProgress(officerId, state.domestic.training);
+  if (prog.classTier >= 3) {
+    return { nextState: state, message: '이미 3단 궁극 병과로 전직을 마쳤습니다.' };
+  }
+  const targetTier = (prog.classTier + 1) as 2 | 3;
+  const req = CLASS_PROMOTION_COSTS[targetTier];
+  if (prog.level < req.minLevel) {
+    return { nextState: state, message: `${targetTier}단 전직에는 Lv.${req.minLevel} 이상이 필요합니다.` };
+  }
+  if ((state.consumables.promotion_seal ?? 0) < req.seals) {
+    return { nextState: state, message: '전직인수가 부족합니다. 대장간·군수고나 연무장에서 획득하십시오.' };
+  }
+  if (state.domestic.gold < req.gold) {
+    return { nextState: state, message: `전직 군자금이 부족합니다. (필요: ${req.gold}냥)` };
+  }
+  const nextTierDef = getClassTierDef(off.unitClass, targetTier);
+  const nextProg: OfficerProgress = { ...prog, classTier: targetTier };
+  const maxTroops = computeMaxTroops(officerId, nextProg, state.domestic.training);
+  nextProg.maxTroops = maxTroops;
+  nextProg.troops = Math.min(maxTroops, prog.troops + 500);
+  const msg = `${off.name}, ${targetTier}단 병과 「${nextTierDef.name}」(으)로 전직 성공!`;
+  return {
+    nextState: {
+      ...state,
+      domestic: { ...state.domestic, gold: state.domestic.gold - req.gold },
+      consumables: { ...state.consumables, promotion_seal: state.consumables.promotion_seal - req.seals },
+      officerProgress: { ...state.officerProgress, [officerId]: nextProg },
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
+  };
+}
+
+/**
+ * 2인 천명지교 합체 오의 서약
+ */
+export function swearDualBond(state: GameState, dualSkillId: string): DomesticResult {
+  const skill = DUAL_SKILL_MAP[dualSkillId];
+  if (!skill) return { nextState: state, message: '존재하지 않는 합체 오의입니다.' };
+  if (state.swornDualIds.includes(dualSkillId)) {
+    return { nextState: state, message: '이미 천명지교 서약을 맺은 페어입니다.' };
+  }
+  const [a, b] = skill.partners;
+  if (!state.recruitedIds.includes(a) || !state.recruitedIds.includes(b)) {
+    return { nextState: state, message: '두 무장 모두 휘하에 합류해야 서약할 수 있습니다.' };
+  }
+  if ((state.bonds[a]?.level ?? 1) < 4 || (state.bonds[b]?.level ?? 1) < 4) {
+    return { nextState: state, message: '두 무장 모두 인연 Lv.4(천명지교)에 도달해야 서약 가능합니다.' };
+  }
+  const msg = `「${skill.name}」 천명지교 서약 성립! 전장에서 2인 합체 오의가 개방됩니다!`;
+  return {
+    nextState: {
+      ...state,
+      swornDualIds: [...state.swornDualIds, dualSkillId],
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
+  };
+}
+
+/**
+ * 포로 심문옥 처분 (설전 승리 / 설전 패배 / 황금 예우 / 명예 석방)
+ */
+export function resolvePrisonerAction(
+  state: GameState,
+  officerId: string,
+  action: 'debate_win' | 'debate_lose' | 'gold_gift' | 'release',
+): DomesticResult {
+  const cap = state.captives.find((c) => c.officerId === officerId);
+  const off = OFFICER_MAP[officerId];
+  if (!cap || !off) return { nextState: state, message: '해당 포로를 찾을 수 없습니다.' };
+
+  if (action === 'debate_win') {
+    const nextRecruited = state.recruitedIds.includes(officerId)
+      ? state.recruitedIds
+      : [...state.recruitedIds, officerId];
+    const nextOwned = [...state.ownedTreasureIds];
+    const nextEquipped = { ...state.equippedTreasures };
+    if (off.treasureId && !nextOwned.includes(off.treasureId)) {
+      nextOwned.push(off.treasureId);
+      nextEquipped[officerId] = off.treasureId;
+    }
+    const msg = `심문옥 명분 설득 완승! ${off.name}이(가) 천명에 감복하여 휘하에 등용되었습니다!`;
+    return {
+      nextState: {
+        ...state,
+        recruitedIds: nextRecruited,
+        ownedTreasureIds: nextOwned,
+        equippedTreasures: nextEquipped,
+        captives: state.captives.filter((c) => c.officerId !== officerId),
+        bonds: addBondPoints(state.bonds, officerId, 20),
+        tacticalLog: appendLog(state, msg),
+      },
+      message: msg,
+    };
+  }
+
+  if (action === 'debate_lose') {
+    const nextCaptives = state.captives.map((c) =>
+      c.officerId === officerId ? { ...c, resistance: Math.max(15, c.resistance - 10) } : c,
+    );
+    const msg = `${off.name}의 기개에 설전이 결렬되었습니다. (저항도 -10 하락)`;
+    return {
+      nextState: { ...state, captives: nextCaptives, tacticalLog: appendLog(state, msg) },
+      message: msg,
+    };
+  }
+
+  if (action === 'gold_gift') {
+    const cost = 320;
+    if (state.domestic.gold < cost) {
+      return { nextState: state, message: `황금 예우 비용이 부족합니다. (필요: ${cost}냥)` };
+    }
+    if (cap.resistance <= 65) {
+      const nextRecruited = state.recruitedIds.includes(officerId)
+        ? state.recruitedIds
+        : [...state.recruitedIds, officerId];
+      const nextOwned = [...state.ownedTreasureIds];
+      const nextEquipped = { ...state.equippedTreasures };
+      if (off.treasureId && !nextOwned.includes(off.treasureId)) {
+        nextOwned.push(off.treasureId);
+        nextEquipped[officerId] = off.treasureId;
+      }
+      const msg = `극진한 황금 예우(320냥)에 마음이 열려 ${off.name}이(가) 휘하에 귀순했습니다!`;
+      return {
+        nextState: {
+          ...state,
+          domestic: { ...state.domestic, gold: state.domestic.gold - cost },
+          recruitedIds: nextRecruited,
+          ownedTreasureIds: nextOwned,
+          equippedTreasures: nextEquipped,
+          captives: state.captives.filter((c) => c.officerId !== officerId),
+          bonds: addBondPoints(state.bonds, officerId, 22),
+          tacticalLog: appendLog(state, msg),
+        },
+        message: msg,
+      };
+    }
+    const nextCaptives = state.captives.map((c) =>
+      c.officerId === officerId ? { ...c, resistance: Math.max(10, c.resistance - 40) } : c,
+    );
+    const msg = `${off.name}이(가) 예우를 받으나 아직 망설입니다. (저항도 -40, 다음 예우 시 확정 귀순)`;
+    return {
+      nextState: {
+        ...state,
+        domestic: { ...state.domestic, gold: state.domestic.gold - cost },
+        captives: nextCaptives,
+        bonds: addBondPoints(state.bonds, officerId, 15),
+        tacticalLog: appendLog(state, msg),
+      },
+      message: msg,
+    };
+  }
+
+  // 명예 석방
+  const msg = `${off.name}을(를) 명예롭게 석방했습니다. 답례 금 +160냥 · 민심 +8 · 인연 +25!`;
+  return {
+    nextState: {
+      ...state,
+      domestic: {
+        ...state.domestic,
+        gold: state.domestic.gold + 160,
+        order: Math.min(100, state.domestic.order + 8),
+      },
+      captives: state.captives.filter((c) => c.officerId !== officerId),
+      bonds: addBondPoints(state.bonds, officerId, 25),
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
   };
 }

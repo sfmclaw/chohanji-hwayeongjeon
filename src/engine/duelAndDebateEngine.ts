@@ -191,7 +191,7 @@ function drawDebateHand(rng: () => number): DebateCard[] {
 export function initDebate(
   allyId: string,
   enemyId: string,
-  purpose: 'diplomacy' | 'battle',
+  purpose: 'diplomacy' | 'battle' | 'prisoner',
   equippedTreasures: Record<string, string> = {},
   rng: () => number = Math.random,
 ): DebateState {
