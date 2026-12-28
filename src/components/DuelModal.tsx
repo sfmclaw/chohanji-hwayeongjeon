@@ -1,0 +1,112 @@
+import React, { useState } from 'react';
+import { Swords } from 'lucide-react';
+import { OFFICER_MAP } from '../data/officers';
+import { audioEngine } from '../engine/audioEngine';
+import { DUEL_CMD_LABEL, initDuel, stepDuelRound } from '../engine/duelAndDebateEngine';
+import type { DuelCommand, DuelState } from '../types/game';
+import { FullBodyStage } from './FullBodyStage';
+
+interface DuelModalProps {
+  allyId: string;
+  enemyId: string;
+  equippedTreasures: Record<string, string>;
+  onFinish: (result: 'ally' | 'enemy' | 'draw') => void;
+}
+
+export const DuelModal: React.FC<DuelModalProps> = ({
+  allyId,
+  enemyId,
+  equippedTreasures,
+  onFinish,
+}) => {
+  const [duel, setDuel] = useState<DuelState>(() => initDuel(allyId, enemyId, equippedTreasures));
+  const ally = OFFICER_MAP[allyId];
+  const enemy = OFFICER_MAP[enemyId];
+
+  const handleCmd = (cmd: DuelCommand) => {
+    audioEngine.playSfx(cmd === 'arcane' ? 'fire' : 'sword');
+    setDuel((prev) => stepDuelRound(prev, cmd, equippedTreasures));
+  };
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="단기접전 일기토">
+      <div className="modal-shell koei-frame" style={{ maxWidth: 1080 }}>
+        <div className="modal-header">
+          <h2><Swords size={18} /> 일기토(單騎接戰) · 제 {duel.round} / {duel.maxRounds} 합</h2>
+          <span style={{ fontSize: '0.8rem', color: '#c9a050' }}>강공 &gt; 방어 &gt; 견제 &gt; 강공</span>
+        </div>
+
+        <div
+          className="versus-stage"
+          style={{ backgroundImage: `url('./assets/bg/duel_arena.webp')` }}
+        >
+          <div className="versus-tint" />
+
+          <div className="versus-hud">
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--font-serif)', fontSize: '0.9rem' }}>
+                <strong>{ally.name} (무력 {ally.stats.war})</strong>
+                <span>{duel.allyHp}/{duel.allyMaxHp} · 투지 {duel.allySpirit}</span>
+              </div>
+              <div className="versus-bar-track">
+                <div className="versus-bar-fill-ally" style={{ width: `${(duel.allyHp / duel.allyMaxHp) * 100}%` }} />
+              </div>
+            </div>
+            <span className="seal-stamp" style={{ fontSize: '1rem', padding: '4px 10px' }}>對</span>
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--font-serif)', fontSize: '0.9rem' }}>
+                <span>{duel.enemyHp}/{duel.enemyMaxHp}</span>
+                <strong>{enemy.name} (무력 {enemy.stats.war})</strong>
+              </div>
+              <div className="versus-bar-track">
+                <div className="versus-bar-fill-enemy" style={{ width: `${(duel.enemyHp / duel.enemyMaxHp) * 100}%` }} />
+              </div>
+            </div>
+          </div>
+
+          <div className="versus-fighters">
+            <div className="versus-fighter-slot">
+              <FullBodyStage officer={ally} hideMist />
+            </div>
+            <div className="versus-fighter-slot">
+              <FullBodyStage officer={enemy} mirrored hideMist />
+            </div>
+          </div>
+
+          <div className="versus-console">
+            <div className="battle-log-box" style={{ marginTop: 0, marginBottom: 10, maxHeight: 96 }}>
+              {duel.log.slice(-4).map((l, i) => (
+                <div key={i}>{l}</div>
+              ))}
+            </div>
+            {!duel.finished ? (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                {(['heavy', 'guard', 'feint', 'arcane'] as DuelCommand[]).map((cmd) => (
+                  <button
+                    key={cmd}
+                    type="button"
+                    className={`btn-koei ${cmd === 'arcane' ? 'btn-koei-primary' : ''}`}
+                    disabled={cmd === 'arcane' && duel.allySpirit < 50}
+                    onClick={() => handleCmd(cmd)}
+                  >
+                    {DUEL_CMD_LABEL[cmd]}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', justifyContent: 'center' }}>
+                <button
+                  type="button"
+                  className="btn-koei btn-koei-primary"
+                  onClick={() => onFinish(duel.winner ?? 'draw')}
+                >
+                  결투 결과 반영 ({duel.winner === 'ally' ? '승리!' : duel.winner === 'enemy' ? '패배' : '무승부'})
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
