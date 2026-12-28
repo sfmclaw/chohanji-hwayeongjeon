@@ -50,6 +50,12 @@ import {
   runEnemyTurnAll,
 } from '../src/engine/tacticalEngine';
 import { gridToIsoScreen, isoScreenToGrid } from '../src/renderer/isometricRenderer';
+import { ALL_MAP_ASSET_KEYS } from '../src/renderer/mapAssetLoader';
+import {
+  buildOuterSkirtTiles,
+  computeRoadGraph,
+  computeRtk14Territory,
+} from '../src/renderer/rtk14MapEffects';
 
 const PUBLIC_DIR = path.resolve(process.cwd(), 'public');
 
@@ -433,5 +439,34 @@ describe('2.5D 쿼터뷰 전장 · 4방향 기습 · 군량 · 합체 오의 검
       debate = stepDebateRound(debate, 0, {}, () => 0.4);
     }
     expect(debate.finished).toBe(true);
+  });
+});
+
+describe('《초한지 화영전》 삼국지 14(RTK14)급 전장 그래픽 에셋 · 영토 · 군도 검증', () => {
+  it('14종 RTK14 맵 파노라마·심리스 텍스처·투명 랜드마크 WebP가 모두 public/assets/map 하위에 실존한다', () => {
+    expect(ALL_MAP_ASSET_KEYS).toHaveLength(14);
+    for (const key of ALL_MAP_ASSET_KEYS) {
+      expect(assetExists(`./assets/map/${key}.webp`), `누락 RTK14 맵 에셋: ${key}`).toBe(true);
+    }
+  });
+
+  it('외곽 확장 대륙 스커트 · 고대 군도 그래프 · 실시간 영토 도색이 정상 계산된다', () => {
+    const s = createInitialGameState('han', 'koei');
+    const stage = CAMPAIGN_STAGES[0];
+    const elev = deriveElevationGrid(stage.grid);
+    const units = initBattleUnits(stage, 'han', 'koei', 55, s.equippedTreasures, 0, s.officerProgress);
+
+    const skirt = buildOuterSkirtTiles(stage.grid, elev, 2);
+    expect(skirt.length).toBeGreaterThan(80);
+
+    const roads = computeRoadGraph(stage.grid);
+    expect(roads.length).toBeGreaterThan(3);
+
+    const territory = computeRtk14Territory(stage.grid, units, 'han');
+    expect(territory).toHaveLength(10);
+    expect(territory[0]).toHaveLength(12);
+    const flat = territory.flat();
+    expect(flat.some((t) => t === 'han')).toBe(true);
+    expect(flat.some((t) => t === 'chu')).toBe(true);
   });
 });

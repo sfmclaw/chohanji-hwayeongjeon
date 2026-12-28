@@ -1,10 +1,21 @@
 import { OFFICER_MAP } from '../data/officers';
-import type { IsoDirection, StageChestDef, TacticalUnit, TerrainType } from '../types/game';
+import type { IsoDirection, PlayableFactionId, StageChestDef, TacticalUnit, TerrainType } from '../types/game';
+import { getTexturePattern, type MapAssetBundle, type MapTextureKey } from './mapAssetLoader';
+import {
+  buildOuterSkirtTiles,
+  computeRoadGraph,
+  computeRtk14Territory,
+  drawAtmosphericCloudsAndParticles,
+  drawRtk14TerritoryTileOverlay,
+  drawSupplyLines,
+  getBiomeThemeForChapter,
+  type RoadSegment,
+} from './rtk14MapEffects';
 
-export const BASE_TILE_W = 92;
-export const BASE_TILE_H = 46;
-export const BASE_ELEV_STEP = 10;
-export const BASE_SLAB_SKIRT = 12;
+export const BASE_TILE_W = 108;
+export const BASE_TILE_H = 54;
+export const BASE_ELEV_STEP = 12;
+export const BASE_SLAB_SKIRT = 16;
 
 export interface IsoCamera {
   panX: number;
@@ -67,11 +78,15 @@ export interface IsoRenderParams {
   projectiles: ProjectileEffect[];
   popups: FloatingPopup[];
   portraitCache: Map<string, HTMLImageElement>;
+  // 삼국지 14급 그래픽 확장 옵셔널 파라미터 (기존 호출부 100% 하위 호환)
+  mapAssets?: MapAssetBundle;
+  chapter?: number;
+  allyFaction?: PlayableFactionId;
+  showTerritory?: boolean;
+  hoverTile?: { x: number; y: number } | null;
+  roadSegments?: RoadSegment[];
 }
 
-/**
- * 아이소메트릭 원점 좌표 계산 (중심 타일이 뷰포트 중앙에 오도록 보정)
- */
 export function getIsoOrigin(
   camera: IsoCamera,
   canvasW: number,
@@ -84,13 +99,10 @@ export function getIsoOrigin(
   const cx = (gridW - 1) / 2;
   const cy = (gridH - 1) / 2;
   const originX = canvasW / 2 + camera.panX - (cx - cy) * halfW;
-  const originY = canvasH / 2 + camera.panY - (cx + cy) * halfH + 14 * camera.zoom;
+  const originY = canvasH / 2 + camera.panY - (cx + cy) * halfH + 16 * camera.zoom;
   return { originX, originY, halfW, halfH };
 }
 
-/**
- * 격자 좌표 (gx, gy, elev) -> 캔버스 화면 픽셀 좌표 (타일 상판 중심)
- */
 export function gridToIsoScreen(
   gx: number,
   gy: number,
@@ -108,9 +120,6 @@ export function gridToIsoScreen(
   };
 }
 
-/**
- * 캔버스 화면 픽셀 좌표 -> 가장 앞쪽(전방 우선) 아이소메트릭 격자 타일 좌표
- */
 export function isoScreenToGrid(
   sx: number,
   sy: number,
@@ -140,19 +149,19 @@ export function isoScreenToGrid(
   return null;
 }
 
-const TERRAIN_PALETTE: Record<
+const TERRAIN_FALLBACK: Record<
   TerrainType,
-  { topA: string; topB: string; left: string; right: string; rim: string }
+  { topA: string; topB: string; left: string; right: string; rim: string; texKey?: MapTextureKey }
 > = {
-  plain: { topA: '#94835c', topB: '#7a6a47', left: '#57482d', right: '#3f331e', rim: 'rgba(235,214,162,0.22)' },
-  grass: { topA: '#69854c', topB: '#4f6838', left: '#3f4b2b', right: '#2c351e', rim: 'rgba(205,232,165,0.2)' },
-  forest: { topA: '#3f623d', topB: '#2b472b', left: '#2b3926', right: '#1e281a', rim: 'rgba(148,194,132,0.2)' },
-  mountain: { topA: '#807063', topB: '#5d5046', left: '#473d35', right: '#312923', rim: 'rgba(220,204,186,0.28)' },
-  castle: { topA: '#908578', topB: '#6d6358', left: '#524940', right: '#39322c', rim: 'rgba(235,208,140,0.45)' },
-  bridge: { topA: '#a37b4d', topB: '#805e37', left: '#5b4125', right: '#3d2a16', rim: 'rgba(240,210,160,0.34)' },
-  river: { topA: '#37718f', topB: '#244d63', left: '#1a3b4e', right: '#112734', rim: 'rgba(125,204,230,0.3)' },
-  depot: { topA: '#9c7e44', topB: '#735a2d', left: '#543f1c', right: '#382910', rim: 'rgba(242,206,120,0.5)' },
-  fire: { topA: '#c94c26', topB: '#7d220f', left: '#5c180a', right: '#3b0e05', rim: 'rgba(255,180,104,0.55)' },
+  plain: { topA: '#ab9262', topB: '#897248', left: '#604e2f', right: '#42351e', rim: 'rgba(244,224,174,0.22)', texKey: 'tex_plain' },
+  grass: { topA: '#688647', topB: '#4a6431', left: '#3c4a26', right: '#29331a', rim: 'rgba(208,236,166,0.18)', texKey: 'tex_grass' },
+  forest: { topA: '#3e5e38', topB: '#284025', left: '#2c3824', right: '#1e2618', rim: 'rgba(148,196,132,0.16)', texKey: 'tex_forest' },
+  mountain: { topA: '#7a6c5d', topB: '#574c41', left: '#463c33', right: '#2f2822', rim: 'rgba(220,204,182,0.22)', texKey: 'tex_cliff' },
+  castle: { topA: '#94897c', topB: '#6d6459', left: '#534a41', right: '#38312b', rim: 'rgba(238,214,152,0.42)', texKey: 'tex_stone' },
+  bridge: { topA: '#a37b4b', topB: '#7a5933', left: '#583f22', right: '#3a2814', rim: 'rgba(242,214,162,0.34)', texKey: 'tex_water' },
+  river: { topA: '#327885', topB: '#1f505c', left: '#183e49', right: '#102930', rim: 'rgba(138,214,226,0.28)', texKey: 'tex_water' },
+  depot: { topA: '#a2834b', topB: '#785e30', left: '#57421e', right: '#3a2b12', rim: 'rgba(245,212,130,0.44)', texKey: 'tex_plain' },
+  fire: { topA: '#b84322', topB: '#5c180a', left: '#4b160a', right: '#2e0b05', rim: 'rgba(255,176,96,0.52)', texKey: 'tex_plain' },
 };
 
 function drawDiamond(ctx: CanvasRenderingContext2D, cx: number, cy: number, halfW: number, halfH: number) {
@@ -164,202 +173,501 @@ function drawDiamond(ctx: CanvasRenderingContext2D, cx: number, cy: number, half
   ctx.closePath();
 }
 
-function drawTerrainDecor(
+function tileHash(x: number, y: number): number {
+  return Math.abs(((x * 73856093) ^ (y * 19349663) ^ 83492791) % 1000);
+}
+
+/**
+ * 텍스처 매핑된 마름모 상판 렌더링
+ */
+function fillTexturedDiamond(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  halfW: number,
+  halfH: number,
+  terrain: TerrainType,
+  elev: number,
+  zoom: number,
+  mapAssets: MapAssetBundle | undefined,
+  gx: number,
+  gy: number,
+  timeMs: number,
+  isSkirt = false,
+) {
+  const pal = TERRAIN_FALLBACK[terrain];
+  drawDiamond(ctx, cx, cy, halfW + 0.4, halfH + 0.3);
+  const grad = ctx.createLinearGradient(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
+  grad.addColorStop(0, pal.topA);
+  grad.addColorStop(1, pal.topB);
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  const pattern = pal.texKey ? getTexturePattern(ctx, mapAssets, pal.texKey) : null;
+  if (pattern) {
+    ctx.save();
+    drawDiamond(ctx, cx, cy, halfW + 0.4, halfH + 0.3);
+    ctx.clip();
+    const scale = Math.max(0.24, 0.36 * zoom);
+    const ox = (gx * 67 + gy * 41) % 256;
+    const oy = (gx * 29 + gy * 83) % 256;
+    const driftX = terrain === 'river' ? (timeMs * 0.012 * zoom) % 256 : 0;
+    const driftY = terrain === 'river' ? (timeMs * 0.006 * zoom) % 256 : 0;
+    ctx.translate(cx - ox + driftX, cy - oy + driftY);
+    ctx.scale(scale * 1.15, scale * 0.62);
+    ctx.globalAlpha = isSkirt ? 0.85 : terrain === 'fire' ? 0.55 : 0.94;
+    ctx.fillStyle = pattern;
+    ctx.fillRect(-1600, -1600, 3200, 3200);
+    ctx.restore();
+
+    // 고도별 자연 채광 & 화염 그을림
+    if (terrain === 'fire') {
+      ctx.save();
+      drawDiamond(ctx, cx, cy, halfW, halfH);
+      ctx.fillStyle = 'rgba(186, 48, 18, 0.46)';
+      ctx.fill();
+      ctx.restore();
+    } else if (elev >= 1) {
+      ctx.save();
+      drawDiamond(ctx, cx, cy, halfW, halfH);
+      ctx.fillStyle = elev >= 2 ? 'rgba(255, 240, 200, 0.09)' : 'rgba(255, 238, 186, 0.05)';
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // 미세 등고선/능선 테두리
+  if (!isSkirt) {
+    drawDiamond(ctx, cx, cy, halfW, halfH);
+    ctx.strokeStyle = elev >= 1 ? 'rgba(242, 218, 158, 0.24)' : 'rgba(30, 24, 16, 0.16)';
+    ctx.lineWidth = Math.max(0.6, 0.8 * zoom);
+    ctx.stroke();
+  }
+}
+
+/**
+ * 3D 단애 절벽 슬래브 (암벽 층리 텍스처 + 태양광 좌/우 명암)
+ */
+function fillTexturedSlabs(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  halfW: number,
+  halfH: number,
+  slabDepth: number,
+  terrain: TerrainType,
+  zoom: number,
+  mapAssets: MapAssetBundle | undefined,
+  gx: number,
+  gy: number,
+) {
+  const pal = TERRAIN_FALLBACK[terrain];
+  const cliffPat = getTexturePattern(ctx, mapAssets, terrain === 'river' ? 'tex_water' : 'tex_cliff');
+
+  // 좌측 슬래브 (광원면)
+  ctx.beginPath();
+  ctx.moveTo(cx - halfW, cy);
+  ctx.lineTo(cx, cy + halfH);
+  ctx.lineTo(cx, cy + halfH + slabDepth);
+  ctx.lineTo(cx - halfW, cy + slabDepth);
+  ctx.closePath();
+  ctx.fillStyle = pal.left;
+  ctx.fill();
+
+  if (cliffPat) {
+    ctx.save();
+    ctx.clip();
+    const s = Math.max(0.22, 0.34 * zoom);
+    ctx.translate(cx - ((gx * 37) % 120), cy - ((gy * 23) % 120));
+    ctx.scale(s, s * 0.72);
+    ctx.globalAlpha = 0.78;
+    ctx.fillStyle = cliffPat;
+    ctx.fillRect(-1000, -400, 2000, 1200);
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(cx - halfW, cy);
+  ctx.lineTo(cx, cy + halfH);
+  ctx.lineTo(cx, cy + halfH + slabDepth);
+  ctx.lineTo(cx - halfW, cy + slabDepth);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255, 232, 185, 0.08)';
+  ctx.fill();
+  ctx.restore();
+
+  // 우측 슬래브 (음영면)
+  ctx.beginPath();
+  ctx.moveTo(cx + halfW, cy);
+  ctx.lineTo(cx, cy + halfH);
+  ctx.lineTo(cx, cy + halfH + slabDepth);
+  ctx.lineTo(cx + halfW, cy + slabDepth);
+  ctx.closePath();
+  ctx.fillStyle = pal.right;
+  ctx.fill();
+
+  if (cliffPat) {
+    ctx.save();
+    ctx.clip();
+    const s = Math.max(0.22, 0.34 * zoom);
+    ctx.translate(cx - ((gx * 53) % 120), cy - ((gy * 31) % 120));
+    ctx.scale(s, s * 0.72);
+    ctx.globalAlpha = 0.65;
+    ctx.fillStyle = cliffPat;
+    ctx.fillRect(-1000, -400, 2000, 1200);
+    ctx.restore();
+  }
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(cx + halfW, cy);
+  ctx.lineTo(cx, cy + halfH);
+  ctx.lineTo(cx, cy + halfH + slabDepth);
+  ctx.lineTo(cx + halfW, cy + slabDepth);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(10, 8, 6, 0.36)';
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * 강변 모래톱 · 흰 물거품 · 갈대 수초 디테일
+ */
+function drawRiverShorelineDetails(
+  ctx: CanvasRenderingContext2D,
+  grid: TerrainType[][],
+  x: number,
+  y: number,
+  cx: number,
+  cy: number,
+  halfW: number,
+  halfH: number,
+  zoom: number,
+  timeMs: number,
+) {
+  const h = grid.length;
+  const w = grid[0]?.length ?? 0;
+  const isLand = (nx: number, ny: number) =>
+    nx >= 0 && ny >= 0 && nx < w && ny < h && grid[ny][nx] !== 'river';
+
+  const wave = Math.sin(timeMs * 0.0032 + x * 1.1 + y * 0.8) * 1.8 * zoom;
+  ctx.save();
+  // 수면 반짝임 (Caustics)
+  ctx.strokeStyle = 'rgba(195, 240, 248, 0.32)';
+  ctx.lineWidth = Math.max(0.8, 1.3 * zoom);
+  ctx.beginPath();
+  ctx.moveTo(cx - 20 * zoom + wave, cy - 3 * zoom);
+  ctx.quadraticCurveTo(cx + wave, cy - 9 * zoom, cx + 18 * zoom + wave, cy - 2 * zoom);
+  ctx.moveTo(cx - 14 * zoom - wave, cy + 8 * zoom);
+  ctx.quadraticCurveTo(cx - wave, cy + 2 * zoom, cx + 16 * zoom - wave, cy + 7 * zoom);
+  ctx.stroke();
+
+  // 인접 육지 변에 모래톱·물거품 라인
+  ctx.lineWidth = Math.max(2, 3.6 * zoom);
+  ctx.strokeStyle = 'rgba(218, 206, 168, 0.42)';
+  if (isLand(x, y - 1)) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - halfH);
+    ctx.lineTo(cx + halfW, cy);
+    ctx.stroke();
+  }
+  if (isLand(x - 1, y)) {
+    ctx.beginPath();
+    ctx.moveTo(cx - halfW, cy);
+    ctx.lineTo(cx, cy - halfH);
+    ctx.stroke();
+  }
+  if (isLand(x + 1, y)) {
+    ctx.beginPath();
+    ctx.moveTo(cx + halfW, cy);
+    ctx.lineTo(cx, cy + halfH);
+    ctx.stroke();
+  }
+  if (isLand(x, y + 1)) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy + halfH);
+    ctx.lineTo(cx - halfW, cy);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * 인접 타일과 하나로 이어지는 진·한 목조 대교(Bridge) 렌더링 (난간은 수면 쪽 가장자리만 표시)
+ */
+function drawUnifiedBridgeDeck(
+  ctx: CanvasRenderingContext2D,
+  grid: TerrainType[][],
+  x: number,
+  y: number,
+  cx: number,
+  cy: number,
+  halfW: number,
+  halfH: number,
+  zoom: number,
+) {
+  const h = grid.length;
+  const w = grid[0]?.length ?? 0;
+  const isRiver = (nx: number, ny: number) =>
+    nx >= 0 && ny >= 0 && nx < w && ny < h && grid[ny][nx] === 'river';
+
+  ctx.save();
+  // 수면 위 목조 데크 마름모
+  drawDiamond(ctx, cx, cy, halfW + 0.5, halfH + 0.3);
+  const deckGrad = ctx.createLinearGradient(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
+  deckGrad.addColorStop(0, '#b08652');
+  deckGrad.addColorStop(1, '#7f5b31');
+  ctx.fillStyle = deckGrad;
+  ctx.fill();
+
+  // 가로 목판 이음매 결
+  ctx.strokeStyle = 'rgba(72, 46, 20, 0.45)';
+  ctx.lineWidth = Math.max(0.8, 1.2 * zoom);
+  for (let i = -2; i <= 2; i++) {
+    const t = i / 3;
+    ctx.beginPath();
+    ctx.moveTo(cx + t * halfW * 0.68 - halfW * 0.24, cy + t * halfH * 0.68 + halfH * 0.24);
+    ctx.lineTo(cx + t * halfW * 0.68 + halfW * 0.24, cy + t * halfH * 0.68 - halfH * 0.24);
+    ctx.stroke();
+  }
+
+  // 수면과 맞닿는 변에만 고전 목조 난간 + 청동 두겁 기둥
+  const drawRailing = (ax: number, ay: number, bx: number, by: number) => {
+    const railH = 7 * zoom;
+    ctx.strokeStyle = '#5c3c1b';
+    ctx.lineWidth = Math.max(2, 3.2 * zoom);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay - railH);
+    ctx.lineTo(bx, by - railH);
+    ctx.stroke();
+    ctx.strokeStyle = '#d9b06a';
+    ctx.lineWidth = Math.max(0.8, 1.1 * zoom);
+    ctx.beginPath();
+    ctx.moveTo(ax, ay - railH);
+    ctx.lineTo(bx, by - railH);
+    ctx.stroke();
+    for (let k = 0; k <= 2; k++) {
+      const u = k / 2;
+      const px = ax + (bx - ax) * u;
+      const py = ay + (by - ay) * u;
+      ctx.fillStyle = '#4a3015';
+      ctx.fillRect(px - 1.5 * zoom, py - railH - 2 * zoom, 3 * zoom, railH + 2 * zoom);
+    }
+  };
+
+  if (isRiver(x, y - 1)) drawRailing(cx, cy - halfH, cx + halfW, cy);
+  if (isRiver(x + 1, y)) drawRailing(cx + halfW, cy, cx, cy + halfH);
+  if (isRiver(x, y + 1)) drawRailing(cx, cy + halfH, cx - halfW, cy);
+  if (isRiver(x - 1, y)) drawRailing(cx - halfW, cy, cx, cy - halfH);
+  ctx.restore();
+}
+
+/**
+ * 고해상도 2.5D 투명 랜드마크 스프라이트 렌더링 (폴백 포함)
+ */
+function drawLandmarkSprite(
   ctx: CanvasRenderingContext2D,
   terrain: TerrainType,
   cx: number,
   cy: number,
   zoom: number,
-  x: number,
-  y: number,
+  gx: number,
+  gy: number,
   timeMs: number,
   depotLooted: boolean,
+  mapAssets: MapAssetBundle | undefined,
+  castleFaction: PlayableFactionId | null,
+  isSkirt = false,
 ) {
-  if (terrain === 'river') {
-    ctx.save();
-    ctx.strokeStyle = 'rgba(168, 228, 245, 0.36)';
-    ctx.lineWidth = Math.max(1, 1.3 * zoom);
-    const wave = Math.sin(timeMs * 0.0038 + x * 0.9 + y * 0.7) * 3 * zoom;
-    ctx.beginPath();
-    ctx.moveTo(cx - 18 * zoom + wave, cy - 3 * zoom);
-    ctx.quadraticCurveTo(cx + wave, cy - 8 * zoom, cx + 16 * zoom + wave, cy - 2 * zoom);
-    ctx.moveTo(cx - 12 * zoom - wave, cy + 7 * zoom);
-    ctx.quadraticCurveTo(cx - wave, cy + 2 * zoom, cx + 14 * zoom - wave, cy + 6 * zoom);
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
+  const hash = tileHash(gx, gy);
+  const flip = hash % 2 === 0 ? 1 : -1;
 
-  if (terrain === 'bridge') {
-    ctx.save();
-    ctx.strokeStyle = 'rgba(60, 38, 18, 0.55)';
-    ctx.lineWidth = Math.max(1, 1.4 * zoom);
-    for (let i = -2; i <= 2; i++) {
-      ctx.beginPath();
-      ctx.moveTo(cx + i * 7 * zoom - 8 * zoom, cy + i * 3.5 * zoom - 4 * zoom);
-      ctx.lineTo(cx + i * 7 * zoom + 8 * zoom, cy + i * 3.5 * zoom + 4 * zoom);
-      ctx.stroke();
+  if (terrain === 'mountain') {
+    const key = hash % 3 === 0 ? 'prop_mountain_alt' : 'prop_mountain';
+    const img = mapAssets?.images[key];
+    if (img && img.complete && img.naturalWidth > 0) {
+      const targetW = (118 + (hash % 18)) * zoom;
+      const targetH = targetW * (img.naturalHeight / img.naturalWidth);
+      ctx.save();
+      ctx.translate(cx, cy + 20 * zoom);
+      ctx.scale(flip, 1);
+      ctx.globalAlpha = isSkirt ? 0.88 : 1;
+      ctx.drawImage(img, -targetW / 2, -targetH + 10 * zoom, targetW, targetH);
+      ctx.restore();
+      return;
     }
+    // 폴백 암봉
+    ctx.save();
+    ctx.fillStyle = '#5a4e42';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 36 * zoom);
+    ctx.lineTo(cx + 30 * zoom, cy + 6 * zoom);
+    ctx.lineTo(cx - 30 * zoom, cy + 6 * zoom);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
     return;
   }
 
   if (terrain === 'forest') {
-    const offsets = [
-      { ox: -13, oy: -4, s: 0.9 },
-      { ox: 12, oy: -2, s: 0.85 },
-      { ox: 0, oy: 4, s: 1.05 },
-    ];
-    for (const o of offsets) {
-      const tx = cx + o.ox * zoom;
-      const ty = cy + o.oy * zoom;
-      const s = o.s * zoom;
-      ctx.fillStyle = '#3c2918';
-      ctx.fillRect(tx - 1.6 * s, ty - 4 * s, 3.2 * s, 8 * s);
-      ctx.fillStyle = '#204524';
-      ctx.beginPath();
-      ctx.moveTo(tx, ty - 22 * s);
-      ctx.lineTo(tx + 9.5 * s, ty - 5 * s);
-      ctx.lineTo(tx - 9.5 * s, ty - 5 * s);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = '#396f3a';
-      ctx.beginPath();
-      ctx.moveTo(tx, ty - 27 * s);
-      ctx.lineTo(tx + 7.5 * s, ty - 12 * s);
-      ctx.lineTo(tx - 7.5 * s, ty - 12 * s);
-      ctx.closePath();
-      ctx.fill();
+    const img = mapAssets?.images.prop_forest;
+    if (img && img.complete && img.naturalWidth > 0) {
+      const sway = Math.sin(timeMs * 0.0018 + gx + gy) * 1.1 * zoom;
+      const targetW = (92 + (hash % 14)) * zoom;
+      const targetH = targetW * (img.naturalHeight / img.naturalWidth);
+      ctx.save();
+      ctx.translate(cx + sway * 0.25, cy + 16 * zoom);
+      ctx.scale(flip, 1);
+      ctx.globalAlpha = isSkirt ? 0.85 : 0.96;
+      ctx.drawImage(img, -targetW / 2, -targetH + 6 * zoom, targetW, targetH);
+      ctx.restore();
+      return;
     }
-    return;
-  }
-
-  if (terrain === 'mountain') {
-    ctx.save();
-    ctx.fillStyle = '#53473e';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 30 * zoom);
-    ctx.lineTo(cx + 25 * zoom, cy + 5 * zoom);
-    ctx.lineTo(cx - 25 * zoom, cy + 5 * zoom);
-    ctx.closePath();
-    ctx.fill();
-    // 우측 그늘면
-    ctx.fillStyle = '#362d26';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 30 * zoom);
-    ctx.lineTo(cx + 25 * zoom, cy + 5 * zoom);
-    ctx.lineTo(cx + 2 * zoom, cy + 7 * zoom);
-    ctx.closePath();
-    ctx.fill();
-    // 설선 하이라이트
-    ctx.fillStyle = 'rgba(236, 224, 202, 0.36)';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 30 * zoom);
-    ctx.lineTo(cx + 6 * zoom, cy - 17 * zoom);
-    ctx.lineTo(cx - 8 * zoom, cy - 16 * zoom);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
     return;
   }
 
   if (terrain === 'castle') {
-    ctx.save();
-    const w = 22 * zoom;
-    const h = 16 * zoom;
-    // 성채 본체
-    ctx.fillStyle = '#6f6559';
-    ctx.fillRect(cx - w / 2, cy - h, w, h);
-    ctx.fillStyle = '#4a4138';
-    ctx.fillRect(cx, cy - h, w / 2, h);
-    // 여장(톱니 성가퀴)
-    ctx.fillStyle = '#998c7c';
-    for (let i = -2; i <= 1; i++) {
-      ctx.fillRect(cx + i * 5.8 * zoom, cy - h - 4 * zoom, 3.6 * zoom, 4 * zoom);
+    const img = mapAssets?.images.prop_castle;
+    if (img && img.complete && img.naturalWidth > 0) {
+      const targetW = 112 * zoom;
+      const targetH = targetW * (img.naturalHeight / img.naturalWidth);
+      ctx.save();
+      ctx.drawImage(img, cx - targetW / 2, cy - targetH + 25 * zoom, targetW, targetH);
+
+      // 성문 횃불 동적 광원 + 성루 깃발
+      const flicker = 0.65 + Math.sin(timeMs * 0.011 + gx * 2) * 0.28;
+      const torchGrad = ctx.createRadialGradient(cx, cy - 12 * zoom, 2, cx, cy - 12 * zoom, 28 * zoom);
+      torchGrad.addColorStop(0, `rgba(255, 192, 88, ${flicker * 0.55})`);
+      torchGrad.addColorStop(1, 'rgba(255, 120, 32, 0)');
+      ctx.fillStyle = torchGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy - 12 * zoom, 28 * zoom, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (castleFaction) {
+        const fx = cx + 16 * zoom;
+        const fy = cy - 46 * zoom;
+        const wave = Math.sin(timeMs * 0.005 + gx) * 2.5 * zoom;
+        ctx.strokeStyle = '#d4b46e';
+        ctx.lineWidth = Math.max(1, 1.4 * zoom);
+        ctx.beginPath();
+        ctx.moveTo(fx, fy + 22 * zoom);
+        ctx.lineTo(fx, fy - 12 * zoom);
+        ctx.stroke();
+        ctx.fillStyle = castleFaction === 'chu' ? '#a93226' : '#24667a';
+        ctx.beginPath();
+        ctx.moveTo(fx, fy - 12 * zoom);
+        ctx.lineTo(fx + 14 * zoom, fy - 9 * zoom + wave);
+        ctx.lineTo(fx + 12 * zoom, fy + 2 * zoom + wave);
+        ctx.lineTo(fx, fy + 1 * zoom);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = '#fff3d1';
+        ctx.font = `700 ${Math.max(7, Math.round(9 * zoom))}px "Noto Serif KR", serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(castleFaction === 'chu' ? '楚' : '漢', fx + 6 * zoom, fy - 4.5 * zoom + wave * 0.4);
+      }
+      ctx.restore();
+      return;
     }
-    // 성문 아치
-    ctx.fillStyle = '#1f1611';
-    ctx.beginPath();
-    ctx.arc(cx, cy, 4.5 * zoom, Math.PI, 0);
-    ctx.fill();
-    // 흔들리는 횃불
-    const flicker = 0.72 + Math.sin(timeMs * 0.012 + x * 2) * 0.25;
-    ctx.fillStyle = `rgba(255, 166, 62, ${flicker})`;
-    ctx.beginPath();
-    ctx.arc(cx - 8 * zoom, cy - 8 * zoom, 3.2 * zoom, 0, Math.PI * 2);
-    ctx.arc(cx + 8 * zoom, cy - 8 * zoom, 3.2 * zoom, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
     return;
   }
 
   if (terrain === 'depot') {
-    ctx.save();
-    ctx.fillStyle = depotLooted ? '#3f3428' : '#7b5526';
-    ctx.fillRect(cx - 12 * zoom, cy - 12 * zoom, 24 * zoom, 12 * zoom);
-    ctx.fillStyle = depotLooted ? '#2b231b' : '#b88332';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 22 * zoom);
-    ctx.lineTo(cx + 16 * zoom, cy - 10 * zoom);
-    ctx.lineTo(cx - 16 * zoom, cy - 10 * zoom);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = depotLooted ? '#756654' : '#f2d38a';
-    ctx.lineWidth = Math.max(1, 1 * zoom);
-    ctx.stroke();
-    ctx.fillStyle = depotLooted ? '#a39784' : '#fff4cf';
-    ctx.font = `700 ${Math.max(8, Math.round(10 * zoom))}px "Noto Serif KR", serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(depotLooted ? '空' : '倉', cx, cy - 5 * zoom);
-    ctx.restore();
+    const img = mapAssets?.images.prop_depot;
+    if (img && img.complete && img.naturalWidth > 0) {
+      const targetW = 104 * zoom;
+      const targetH = targetW * (img.naturalHeight / img.naturalWidth);
+      ctx.save();
+      if (depotLooted) ctx.globalAlpha = 0.62;
+      ctx.drawImage(img, cx - targetW / 2, cy - targetH + 26 * zoom, targetW, targetH);
+      ctx.globalAlpha = 1;
+      // 倉 / 空 현판 배지
+      ctx.fillStyle = depotLooted ? 'rgba(42,34,26,0.88)' : 'rgba(138, 86, 22, 0.92)';
+      ctx.strokeStyle = depotLooted ? '#8c7d6b' : '#f5d47a';
+      ctx.lineWidth = Math.max(1, 1.3 * zoom);
+      ctx.beginPath();
+      ctx.arc(cx, cy - 30 * zoom, 10 * zoom, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = depotLooted ? '#b0a292' : '#fff7dc';
+      ctx.font = `900 ${Math.max(8, Math.round(10 * zoom))}px "Noto Serif KR", serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(depotLooted ? '空' : '倉', cx, cy - 30 * zoom);
+      ctx.restore();
+      return;
+    }
     return;
   }
 
   if (terrain === 'fire') {
-    const pulse = Math.sin(timeMs * 0.011 + x * 1.7 + y) * 3 * zoom;
+    const pulse = Math.sin(timeMs * 0.011 + gx * 1.7 + gy) * 4 * zoom;
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 118, 42, 0.85)';
+    // 연기 기둥
+    const smokeY = ((timeMs * 0.018 + gx * 30) % 34) * zoom;
+    ctx.fillStyle = 'rgba(28, 22, 20, 0.32)';
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 18 * zoom + pulse);
-    ctx.lineTo(cx + 10 * zoom, cy);
-    ctx.lineTo(cx - 10 * zoom, cy);
-    ctx.closePath();
+    ctx.arc(cx + Math.sin(timeMs * 0.004 + gx) * 6 * zoom, cy - 18 * zoom - smokeY, 11 * zoom, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255, 224, 110, 0.9)';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 11 * zoom - pulse * 0.5);
-    ctx.lineTo(cx + 5 * zoom, cy);
-    ctx.lineTo(cx - 5 * zoom, cy);
-    ctx.closePath();
-    ctx.fill();
+
+    // 다중 화염
+    const flames = [
+      { ox: -12, h: 22, w: 9 },
+      { ox: 10, h: 19, w: 8 },
+      { ox: 0, h: 28, w: 12 },
+    ];
+    for (const f of flames) {
+      ctx.fillStyle = 'rgba(255, 104, 34, 0.88)';
+      ctx.beginPath();
+      ctx.moveTo(cx + f.ox * zoom, cy - f.h * zoom + pulse);
+      ctx.lineTo(cx + (f.ox + f.w) * zoom, cy + 2 * zoom);
+      ctx.lineTo(cx + (f.ox - f.w) * zoom, cy + 2 * zoom);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 224, 96, 0.92)';
+      ctx.beginPath();
+      ctx.moveTo(cx + f.ox * zoom, cy - f.h * 0.58 * zoom - pulse * 0.4);
+      ctx.lineTo(cx + (f.ox + f.w * 0.5) * zoom, cy + 1 * zoom);
+      ctx.lineTo(cx + (f.ox - f.w * 0.5) * zoom, cy + 1 * zoom);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
   }
 }
 
 function drawChest(ctx: CanvasRenderingContext2D, cx: number, cy: number, zoom: number, timeMs: number) {
-  const glow = 0.45 + Math.sin(timeMs * 0.006) * 0.28;
+  const glow = 0.5 + Math.sin(timeMs * 0.0055) * 0.28;
   ctx.save();
-  ctx.fillStyle = `rgba(245, 210, 105, ${glow * 0.55})`;
+  const rg = ctx.createRadialGradient(cx, cy - 8 * zoom, 2, cx, cy - 8 * zoom, 22 * zoom);
+  rg.addColorStop(0, `rgba(255, 222, 118, ${glow * 0.75})`);
+  rg.addColorStop(1, 'rgba(255, 200, 80, 0)');
+  ctx.fillStyle = rg;
   ctx.beginPath();
-  ctx.arc(cx, cy - 7 * zoom, 15 * zoom, 0, Math.PI * 2);
+  ctx.arc(cx, cy - 8 * zoom, 22 * zoom, 0, Math.PI * 2);
   ctx.fill();
 
-  // 금장 옻칠 궤짝
-  ctx.fillStyle = '#5c2618';
-  ctx.fillRect(cx - 9 * zoom, cy - 11 * zoom, 18 * zoom, 11 * zoom);
-  ctx.strokeStyle = '#ebd08c';
-  ctx.lineWidth = Math.max(1.2, 1.5 * zoom);
-  ctx.strokeRect(cx - 9 * zoom, cy - 11 * zoom, 18 * zoom, 11 * zoom);
-  ctx.fillStyle = '#ebd08c';
+  // 금장 옻칠 보물 궤짝
+  ctx.fillStyle = '#5e2214';
+  ctx.fillRect(cx - 11 * zoom, cy - 12 * zoom, 22 * zoom, 12 * zoom);
+  ctx.fillStyle = '#80311d';
+  ctx.fillRect(cx - 11 * zoom, cy - 15 * zoom, 22 * zoom, 4 * zoom);
+  ctx.strokeStyle = '#f2d482';
+  ctx.lineWidth = Math.max(1.2, 1.6 * zoom);
+  ctx.strokeRect(cx - 11 * zoom, cy - 15 * zoom, 22 * zoom, 15 * zoom);
+  ctx.fillStyle = '#fff3c4';
   ctx.font = `900 ${Math.max(8, Math.round(10 * zoom))}px "Noto Serif KR", serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('寶', cx, cy - 5.5 * zoom);
+  ctx.fillText('寶', cx, cy - 6.5 * zoom);
   ctx.restore();
 }
 
-function drawFacingChevron(
+/**
+ * 바닥 황금 방위 호 (Directional Arc) + 화살표
+ */
+function drawFacingArc(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
@@ -369,24 +677,23 @@ function drawFacingChevron(
   zoom: number,
   side: 'ally' | 'enemy',
 ) {
-  // 격자 +x=SE, -x=NW, +y=SW, -y=NE 와 일치하는 다이아몬드 변 중심 오프셋
   const vecMap: Record<IsoDirection, { dx: number; dy: number }> = {
-    NE: { dx: 0.52, dy: -0.52 },
-    SE: { dx: 0.52, dy: 0.52 },
-    SW: { dx: -0.52, dy: 0.52 },
-    NW: { dx: -0.52, dy: -0.52 },
+    NE: { dx: 0.56, dy: -0.56 },
+    SE: { dx: 0.56, dy: 0.56 },
+    SW: { dx: -0.56, dy: 0.56 },
+    NW: { dx: -0.56, dy: -0.56 },
   };
   const v = vecMap[dir];
   const ax = cx + v.dx * halfW;
   const ay = cy + v.dy * halfH;
   const angle = Math.atan2(v.dy * halfH, v.dx * halfW);
-  const sz = Math.max(5, 7 * zoom);
+  const sz = Math.max(6, 8 * zoom);
 
   ctx.save();
   ctx.translate(ax, ay);
   ctx.rotate(angle);
-  ctx.fillStyle = side === 'ally' ? '#ebd08c' : '#ff9480';
-  ctx.strokeStyle = '#18110c';
+  ctx.fillStyle = side === 'ally' ? '#f5d98a' : '#ff947d';
+  ctx.strokeStyle = '#18100a';
   ctx.lineWidth = Math.max(1, 1.2 * zoom);
   ctx.beginPath();
   ctx.moveTo(sz, 0);
@@ -399,47 +706,83 @@ function drawFacingChevron(
   ctx.restore();
 }
 
-function drawCorpsFormation(
+/**
+ * 『삼국지 14』식 다열 군단 방진 (8~12기 미니어처 병사·군마·창/방패 실루엣)
+ */
+function drawArmyFormation(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   zoom: number,
   unitClass: string,
-  color: string,
+  bodyColor: string,
+  accentColor: string,
+  dir: IsoDirection,
 ) {
-  const dots =
+  const facingSign = dir === 'NE' || dir === 'SE' ? 1 : -1;
+  const offsets: Array<[number, number]> =
     unitClass === 'cavalry'
-      ? [[-14, 1], [14, 1], [-18, 7]]
+      ? [[-24, 2], [-17, 7], [-12, 12], [12, 12], [17, 7], [24, 2], [-20, -2], [20, -2]]
       : unitClass === 'spearman'
-        ? [[-15, 2], [-9, 6], [9, 6], [15, 2]]
+        ? [[-22, 4], [-14, 9], [-6, 13], [6, 13], [14, 9], [22, 4], [-18, -1], [18, -1], [-10, 4], [10, 4]]
         : unitClass === 'archer'
-          ? [[-14, 4], [14, 4], [0, 9]]
-          : [[-13, 4], [13, 4]];
+          ? [[-23, 5], [-13, 10], [0, 14], [13, 10], [23, 5], [-17, 0], [17, 0], [-6, 7], [6, 7]]
+          : [[-20, 4], [-12, 9], [12, 9], [20, 4], [-16, -1], [16, -1], [-5, 12], [5, 12]];
 
   ctx.save();
-  for (const [ox, oy] of dots) {
+  for (const [ox, oy] of offsets) {
     const px = cx + ox * zoom;
     const py = cy + oy * zoom;
-    ctx.fillStyle = color;
+    // 병사 발밑 그림자
+    ctx.fillStyle = 'rgba(0,0,0,0.34)';
     ctx.beginPath();
-    ctx.arc(px, py - 4 * zoom, 3 * zoom, 0, Math.PI * 2);
+    ctx.ellipse(px, py + 1 * zoom, 3.6 * zoom, 1.8 * zoom, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#1b140f';
-    ctx.beginPath();
-    ctx.arc(px, py - 8.5 * zoom, 2.2 * zoom, 0, Math.PI * 2);
-    ctx.fill();
-    if (unitClass === 'spearman' || unitClass === 'cavalry') {
-      ctx.strokeStyle = '#e5cfa0';
-      ctx.lineWidth = Math.max(0.8, 1 * zoom);
+
+    if (unitClass === 'cavalry') {
+      // 군마 몸통
+      ctx.fillStyle = '#4a3121';
       ctx.beginPath();
-      ctx.moveTo(px + 2 * zoom, py - 2 * zoom);
-      ctx.lineTo(px + 3 * zoom, py - 15 * zoom);
+      ctx.ellipse(px, py - 3.5 * zoom, 4.4 * zoom, 2.6 * zoom, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 갑옷 상체
+    ctx.fillStyle = bodyColor;
+    ctx.beginPath();
+    ctx.roundRect(px - 2.3 * zoom, py - 8.5 * zoom, 4.6 * zoom, 6.2 * zoom, 1.5 * zoom);
+    ctx.fill();
+
+    // 투구 머리
+    ctx.fillStyle = '#241b14';
+    ctx.beginPath();
+    ctx.arc(px, py - 10.5 * zoom, 2.2 * zoom, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(px - 0.8 * zoom, py - 13 * zoom, 1.6 * zoom, 1.6 * zoom);
+
+    // 무기 표현
+    if (unitClass === 'spearman' || unitClass === 'cavalry') {
+      ctx.strokeStyle = '#ebd6a8';
+      ctx.lineWidth = Math.max(0.7, 1 * zoom);
+      ctx.beginPath();
+      ctx.moveTo(px + 2 * facingSign * zoom, py - 2 * zoom);
+      ctx.lineTo(px + 3.5 * facingSign * zoom, py - 17 * zoom);
+      ctx.stroke();
+    } else if (unitClass === 'archer') {
+      ctx.strokeStyle = '#d4aa6a';
+      ctx.lineWidth = Math.max(0.7, 0.9 * zoom);
+      ctx.beginPath();
+      ctx.arc(px + 2.5 * facingSign * zoom, py - 6.5 * zoom, 3 * zoom, -Math.PI * 0.4, Math.PI * 0.4);
       ctx.stroke();
     }
   }
   ctx.restore();
 }
 
+/**
+ * 지휘관 수직 대군기 + 팔각/원형 이중 금장 초상 명패 + 실병력 게이지
+ */
 function drawUnitSprite(
   ctx: CanvasRenderingContext2D,
   unit: TacticalUnit,
@@ -457,37 +800,72 @@ function drawUnitSprite(
   const off = OFFICER_MAP[unit.officerId];
   if (!off) return;
   const done = unit.side === 'ally' && unit.hasActed;
-  const bob = done ? 0 : Math.sin(timeMs * 0.0045 + unit.x + unit.y) * 1.8 * zoom;
-  const factionColor = unit.side === 'ally' ? '#3d8aa3' : '#b83c2c';
-  const rimColor = isSelected || isPreviewTarget ? '#ffea9c' : isDualPartner ? '#f29bc0' : unit.side === 'ally' ? '#86d9f0' : '#ff7b66';
+  const bob = done ? 0 : Math.sin(timeMs * 0.0042 + unit.x * 1.1 + unit.y) * 1.8 * zoom;
+  const isChu = off.faction === 'chu';
+  const bodyColor = unit.side === 'ally' ? '#2c7894' : '#a83426';
+  const accentColor = unit.side === 'ally' ? '#8be2f6' : '#ffad85';
+  const rimColor = isSelected || isPreviewTarget ? '#ffea9c' : isDualPartner ? '#f29bc0' : unit.side === 'ally' ? '#7cd8ee' : '#ff7961';
 
   ctx.save();
-  if (done) ctx.globalAlpha = 0.62;
+  if (done) ctx.globalAlpha = 0.65;
 
-  // 발밑 그림자
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+  // 발밑 타원 진형 그림자
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
   ctx.beginPath();
-  ctx.ellipse(cx, cy + 2 * zoom, 21 * zoom, 10 * zoom, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy + 4 * zoom, 31 * zoom, 15 * zoom, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // 4방향 시선 화살표
-  drawFacingChevron(ctx, cx, cy, halfW, halfH, unit.isoFacing, zoom, unit.side);
+  // 방향 방위 화살표
+  drawFacingArc(ctx, cx, cy, halfW, halfH, unit.isoFacing, zoom, unit.side);
 
-  // 병과별 병사 진형
-  drawCorpsFormation(ctx, cx, cy, zoom, off.unitClass, factionColor);
+  // 다열 군단 병사 진형
+  drawArmyFormation(ctx, cx, cy, zoom, off.unitClass, bodyColor, accentColor, unit.isoFacing);
 
-  // 지휘관 원형 금장 초상 메달리온
-  const medR = 16.5 * zoom;
-  const medY = cy - 19 * zoom + bob;
+  // 높은 수직 대군기 (좌상단, 바람에 나부끼는 펄럭임)
+  const medR = 17.5 * zoom;
+  const medY = cy - 23 * zoom + bob;
+  const flagX = cx - 27 * zoom;
+  const flagTopY = medY - 24 * zoom;
+  const wave = Math.sin(timeMs * 0.0055 + unit.x + unit.y) * 2.8 * zoom;
+  ctx.strokeStyle = '#ebd08c';
+  ctx.lineWidth = Math.max(1.2, 1.7 * zoom);
+  ctx.beginPath();
+  ctx.moveTo(flagX, cy + 2 * zoom);
+  ctx.lineTo(flagX, flagTopY);
+  ctx.stroke();
+  // 창끝 술
+  ctx.fillStyle = '#d94a38';
+  ctx.beginPath();
+  ctx.arc(flagX, flagTopY - 1.5 * zoom, 2.2 * zoom, 0, Math.PI * 2);
+  ctx.fill();
+  // 군기 천
+  ctx.fillStyle = unit.side === 'ally' ? '#1f5a70' : '#8f2419';
+  ctx.beginPath();
+  ctx.moveTo(flagX, flagTopY);
+  ctx.lineTo(flagX + 14 * zoom, flagTopY + 2 * zoom + wave);
+  ctx.lineTo(flagX + 12 * zoom, flagTopY + 18 * zoom + wave);
+  ctx.lineTo(flagX, flagTopY + 16 * zoom);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#f2d482';
+  ctx.lineWidth = Math.max(0.8, 1.1 * zoom);
+  ctx.stroke();
+  ctx.fillStyle = '#fff5d8';
+  ctx.font = `900 ${Math.max(8, Math.round(9.5 * zoom))}px "Noto Serif KR", serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(isChu ? '楚' : off.faction === 'han' ? '漢' : '秦', flagX + 6.5 * zoom, flagTopY + 9 * zoom + wave * 0.4);
 
+  // 투지 100 오의 발동 후광
   if (unit.spirit >= 100) {
     ctx.strokeStyle = `rgba(255, 224, 112, ${0.55 + Math.sin(timeMs * 0.01) * 0.35})`;
-    ctx.lineWidth = Math.max(2, 3 * zoom);
+    ctx.lineWidth = Math.max(2, 3.2 * zoom);
     ctx.beginPath();
-    ctx.arc(cx, medY, medR + 4 * zoom, 0, Math.PI * 2);
+    ctx.arc(cx, medY, medR + 4.5 * zoom, 0, Math.PI * 2);
     ctx.stroke();
   }
 
+  // 이중 금장 베젤 원형 초상 메달리온
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, medY, medR, 0, Math.PI * 2);
@@ -500,12 +878,18 @@ function drawUnitSprite(
     ctx.drawImage(img, cx - medR, medY - medR, medR * 2, medR * 2);
   } else {
     ctx.fillStyle = '#ebd08c';
-    ctx.font = `700 ${Math.max(9, Math.round(12 * zoom))}px "Noto Serif KR", serif`;
+    ctx.font = `900 ${Math.max(10, Math.round(13 * zoom))}px "Noto Serif KR", serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(off.name.slice(0, 1), cx, medY);
   }
   ctx.restore();
+
+  ctx.strokeStyle = '#16100a';
+  ctx.lineWidth = Math.max(3, 4.2 * zoom);
+  ctx.beginPath();
+  ctx.arc(cx, medY, medR, 0, Math.PI * 2);
+  ctx.stroke();
 
   ctx.strokeStyle = rimColor;
   ctx.lineWidth = Math.max(1.5, 2.3 * zoom);
@@ -513,75 +897,99 @@ function drawUnitSprite(
   ctx.arc(cx, medY, medR, 0, Math.PI * 2);
   ctx.stroke();
 
-  // 진영 군기 깃발 (좌상단)
-  const flagX = cx - 22 * zoom;
-  const flagY = medY - 12 * zoom;
-  ctx.strokeStyle = '#d4b46e';
-  ctx.lineWidth = Math.max(1, 1.4 * zoom);
-  ctx.beginPath();
-  ctx.moveTo(flagX, cy - 2 * zoom);
-  ctx.lineTo(flagX, flagY - 6 * zoom);
-  ctx.stroke();
-  ctx.fillStyle = unit.side === 'ally' ? '#255c70' : '#8e241b';
-  ctx.fillRect(flagX, flagY - 6 * zoom, 11 * zoom, 11 * zoom);
-  ctx.strokeStyle = '#ebd08c';
-  ctx.lineWidth = Math.max(0.8, 1 * zoom);
-  ctx.strokeRect(flagX, flagY - 6 * zoom, 11 * zoom, 11 * zoom);
-  ctx.fillStyle = '#fff3d1';
-  ctx.font = `700 ${Math.max(7, Math.round(8.5 * zoom))}px "Noto Serif KR", serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(off.faction === 'chu' ? '楚' : off.faction === 'han' ? '漢' : '秦', flagX + 5.5 * zoom, flagY - 0.5 * zoom);
-
-  // 전직 단계 별 / 보스 왕관
+  // 전직 별 / 보스 왕관
   if (unit.classTier > 1 || unit.boss) {
     ctx.fillStyle = '#f8d77a';
-    ctx.font = `700 ${Math.max(7, Math.round(9 * zoom))}px sans-serif`;
+    ctx.font = `900 ${Math.max(8, Math.round(10 * zoom))}px sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText(unit.boss ? '♛' : '★'.repeat(unit.classTier - 1), cx, medY - medR - 5 * zoom);
+    ctx.strokeStyle = '#140d08';
+    ctx.lineWidth = 3;
+    const crown = unit.boss ? '♛' : '★'.repeat(unit.classTier - 1);
+    ctx.strokeText(crown, cx, medY - medR - 6 * zoom);
+    ctx.fillText(crown, cx, medY - medR - 6 * zoom);
   }
 
-  // 상태이상 뱃지 (우상단)
+  // 상태이상 뱃지
   const statusKeys = Object.keys(unit.statuses).filter((k) => (unit.statuses as Record<string, number>)[k] > 0);
   if (statusKeys.length > 0) {
     const labelMap: Record<string, string> = { frozen: '빙', confused: '혼', burning: '화', rallied: '고', weakened: '약' };
     ctx.fillStyle = '#18110b';
-    ctx.fillRect(cx + 9 * zoom, medY - medR - 2 * zoom, 13 * zoom, 12 * zoom);
+    ctx.fillRect(cx + 10 * zoom, medY - medR - 2 * zoom, 14 * zoom, 13 * zoom);
     ctx.strokeStyle = '#f0a060';
-    ctx.strokeRect(cx + 9 * zoom, medY - medR - 2 * zoom, 13 * zoom, 12 * zoom);
+    ctx.strokeRect(cx + 10 * zoom, medY - medR - 2 * zoom, 14 * zoom, 13 * zoom);
     ctx.fillStyle = '#ffdf9a';
-    ctx.font = `700 ${Math.max(7, Math.round(8 * zoom))}px "Noto Serif KR", serif`;
+    ctx.font = `700 ${Math.max(7, Math.round(8.5 * zoom))}px "Noto Serif KR", serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(labelMap[statusKeys[0]] ?? '!', cx + 15.5 * zoom, medY - medR + 4 * zoom);
+    ctx.fillText(labelMap[statusKeys[0]] ?? '!', cx + 17 * zoom, medY - medR + 4.5 * zoom);
   }
 
-  // 하단 실병력 네임플레이트 + 병력 게이지
+  // 하단 삼국지 14풍 고급 칠기 명패 + 실병력 게이지
   ctx.globalAlpha = 1;
-  const barW = Math.max(46, 56 * zoom);
-  const barH = Math.max(12, 14 * zoom);
+  const barW = Math.max(52, 64 * zoom);
+  const barH = Math.max(13, 16 * zoom);
   const bx = cx - barW / 2;
-  const by = cy + 6 * zoom;
-  ctx.fillStyle = 'rgba(15, 11, 8, 0.88)';
+  const by = cy + 9 * zoom;
+  ctx.fillStyle = 'rgba(14, 10, 7, 0.92)';
   ctx.fillRect(bx, by, barW, barH);
-  ctx.strokeStyle = isSelected ? '#ffdf88' : unit.side === 'ally' ? '#5ca4b8' : '#d94a38';
-  ctx.lineWidth = Math.max(0.8, 1 * zoom);
+  ctx.strokeStyle = isSelected ? '#ffdf88' : unit.side === 'ally' ? '#6bc6df' : '#e05845';
+  ctx.lineWidth = Math.max(0.9, 1.2 * zoom);
   ctx.strokeRect(bx, by, barW, barH);
 
   const hpPct = Math.max(0, Math.min(1, unit.hp / Math.max(1, unit.maxHp)));
-  ctx.fillStyle = unit.side === 'ally' ? '#49ba6f' : '#d94a38';
+  ctx.fillStyle = unit.side === 'ally' ? '#49c272' : '#df503e';
   ctx.fillRect(bx + 1, by + barH - 4 * zoom, (barW - 2) * hpPct, Math.max(2, 3 * zoom));
 
-  ctx.fillStyle = '#fff5dc';
-  ctx.font = `700 ${Math.max(7, Math.round(8.5 * zoom))}px "Noto Sans KR", sans-serif`;
+  ctx.fillStyle = '#fff6de';
+  ctx.font = `700 ${Math.max(7.5, Math.round(9 * zoom))}px "Noto Sans KR", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText(`${off.name.slice(0, 3)} ${Math.round(unit.hp).toLocaleString()}`, cx, by + 1.5 * zoom);
+  ctx.fillText(`${off.name.slice(0, 3)} ${Math.round(unit.hp).toLocaleString()}`, cx, by + 2 * zoom);
   ctx.restore();
 }
 
 /**
- * 2.5D 쿼터뷰 입체 전장 전체 프레임 렌더링
+ * 출발 -> 목표 진군/공격 궤적 황금·주홍 화살표 (호버/예측 시)
+ */
+function drawMarchArrow(
+  ctx: CanvasRenderingContext2D,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  isAttack: boolean,
+  zoom: number,
+  timeMs: number,
+) {
+  const mx = (from.x + to.x) / 2;
+  const my = (from.y + to.y) / 2 - 22 * zoom;
+  ctx.save();
+  ctx.strokeStyle = isAttack ? 'rgba(255, 108, 82, 0.92)' : 'rgba(250, 224, 130, 0.92)';
+  ctx.lineWidth = Math.max(2.4, 4.2 * zoom);
+  ctx.lineCap = 'round';
+  ctx.setLineDash([8 * zoom, 5 * zoom]);
+  ctx.lineDashOffset = -(timeMs * 0.03 * zoom);
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y - 6 * zoom);
+  ctx.quadraticCurveTo(mx, my, to.x, to.y - 4 * zoom);
+  ctx.stroke();
+
+  // 화살촉
+  const ang = Math.atan2(to.y - 4 * zoom - my, to.x - mx);
+  ctx.setLineDash([]);
+  ctx.translate(to.x, to.y - 4 * zoom);
+  ctx.rotate(ang);
+  ctx.fillStyle = isAttack ? '#ff7c66' : '#ffe588';
+  ctx.beginPath();
+  ctx.moveTo(8 * zoom, 0);
+  ctx.lineTo(-6 * zoom, -6 * zoom);
+  ctx.lineTo(-3 * zoom, 0);
+  ctx.lineTo(-6 * zoom, 6 * zoom);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/**
+ * 『삼국지 14』급 2.5D 쿼터뷰 입체 전장 전체 프레임 렌더링
  */
 export function renderIsometricBattlefield(params: IsoRenderParams) {
   const {
@@ -606,50 +1014,83 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
     projectiles,
     popups,
     portraitCache,
+    mapAssets,
+    chapter = 1,
+    allyFaction = 'han',
+    showTerritory = true,
+    hoverTile = null,
+    roadSegments,
   } = params;
 
   const gridH = grid.length;
   const gridW = grid[0]?.length ?? 0;
+  const theme = getBiomeThemeForChapter(chapter);
   const { halfW, halfH } = getIsoOrigin(camera, canvasW, canvasH, gridW, gridH);
 
-  // 배경: 흑단 옻칠 + 한지 수묵 그라데이션
-  const bgGrad = ctx.createRadialGradient(canvasW * 0.5, canvasH * 0.42, 40, canvasW * 0.5, canvasH * 0.5, Math.max(canvasW, canvasH) * 0.72);
-  bgGrad.addColorStop(0, '#2d231a');
-  bgGrad.addColorStop(0.55, '#19130e');
-  bgGrad.addColorStop(1, '#0e0a08');
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, canvasW, canvasH);
-
-  // 은은한 방위표 (좌상단)
-  ctx.save();
-  ctx.strokeStyle = 'rgba(201, 160, 80, 0.35)';
-  ctx.fillStyle = 'rgba(235, 208, 140, 0.78)';
-  ctx.font = '700 10px "Noto Serif KR", serif';
-  ctx.textAlign = 'center';
-  ctx.beginPath();
-  ctx.arc(38, 36, 18, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.fillText('NE', 52, 22);
-  ctx.fillText('NW', 24, 22);
-  ctx.fillText('SW', 24, 54);
-  ctx.fillText('SE', 52, 54);
-  ctx.restore();
-
-  // 공격 가능 타일 인덱스화
-  const attackTileKeys = new Set<string>();
-  for (const u of units) {
-    if (u.hp > 0 && attackableUids.has(u.uid)) {
-      attackTileKeys.add(`${u.x},${u.y}`);
-    }
+  // 1) 원경 대륙 파노라마 배경 + 시차 패럴랙스
+  const pano = mapAssets?.images[theme.panoKey];
+  if (pano && pano.complete && pano.naturalWidth > 0) {
+    ctx.save();
+    const scale = Math.max(canvasW / pano.naturalWidth, canvasH / pano.naturalHeight) * 1.12;
+    const dw = pano.naturalWidth * scale;
+    const dh = pano.naturalHeight * scale;
+    const px = (canvasW - dw) / 2 + camera.panX * 0.08;
+    const py = (canvasH - dh) / 2 + camera.panY * 0.06;
+    ctx.drawImage(pano, px, py, dw, dh);
+    // 대기 원근 소프트 오버레이 (본 맵 가독성 확보)
+    const tint = ctx.createRadialGradient(
+      canvasW * 0.5,
+      canvasH * 0.5,
+      Math.min(canvasW, canvasH) * 0.25,
+      canvasW * 0.5,
+      canvasH * 0.5,
+      Math.max(canvasW, canvasH) * 0.78,
+    );
+    tint.addColorStop(0, theme.ambientWash);
+    tint.addColorStop(1, 'rgba(14, 10, 8, 0.62)');
+    ctx.fillStyle = tint;
+    ctx.fillRect(0, 0, canvasW, canvasH);
+    ctx.restore();
+  } else {
+    const bgGrad = ctx.createRadialGradient(canvasW * 0.5, canvasH * 0.42, 40, canvasW * 0.5, canvasH * 0.5, Math.max(canvasW, canvasH) * 0.75);
+    bgGrad.addColorStop(0, '#3a2e22');
+    bgGrad.addColorStop(0.55, '#1d1610');
+    bgGrad.addColorStop(1, '#0e0a08');
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(0, 0, canvasW, canvasH);
   }
 
-  // Painter's Algorithm (뒤 -> 앞)
+  // 2) 외곽 확장 대륙 스커트 (ring = 2, 뒤쪽부터 렌더링)
+  const skirtTiles = buildOuterSkirtTiles(grid, elevationGrid, 2).sort((a, b) => (a.x + a.y) - (b.x + b.y));
+  for (const st of skirtTiles) {
+    const { x: cx, y: cy } = gridToIsoScreen(st.x, st.y, st.elev, camera, canvasW, canvasH, gridW, gridH);
+    const slabDepth = (BASE_SLAB_SKIRT + st.elev * BASE_ELEV_STEP) * camera.zoom;
+    ctx.save();
+    ctx.globalAlpha = st.distFromBoard === 1 ? 0.82 : 0.46;
+    fillTexturedSlabs(ctx, cx, cy, halfW, halfH, slabDepth, st.terrain, camera.zoom, mapAssets, st.x, st.y);
+    fillTexturedDiamond(ctx, cx, cy, halfW, halfH, st.terrain, st.elev, camera.zoom, mapAssets, st.x, st.y, timeMs, true);
+    if (st.terrain === 'mountain' || st.terrain === 'forest') {
+      drawLandmarkSprite(ctx, st.terrain, cx, cy, camera.zoom, st.x, st.y, timeMs, false, mapAssets, null, true);
+    }
+    ctx.restore();
+  }
+
+  // 영토 도색 계산 (삼국지 14 시그니처)
+  const territoryGrid = showTerritory ? computeRtk14Territory(grid, units, allyFaction) : null;
+  const roads = roadSegments ?? computeRoadGraph(grid);
+
+  const attackTileKeys = new Set<string>();
+  for (const u of units) {
+    if (u.hp > 0 && attackableUids.has(u.uid)) attackTileKeys.add(`${u.x},${u.y}`);
+  }
   const chestMap = new Map<string, StageChestDef>();
   for (const ch of chests) {
     if (!lootedChestIds.has(ch.id)) chestMap.set(`${ch.x},${ch.y}`, ch);
   }
 
+  // 3) 본 전장 12x10 지형 패스 (Painter's Algorithm: 뒤 -> 앞)
   const maxSum = gridW + gridH - 2;
+  const roadsByEdge: Array<{ a: { x: number; y: number }; b: { x: number; y: number } }> = [];
   for (let sum = 0; sum <= maxSum; sum++) {
     const xStart = Math.max(0, sum - (gridH - 1));
     const xEnd = Math.min(gridW - 1, sum);
@@ -658,126 +1099,270 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
       const terrain = grid[y][x];
       const elev = elevationGrid[y]?.[x] ?? 0;
       const { x: cx, y: cy } = gridToIsoScreen(x, y, elev, camera, canvasW, canvasH, gridW, gridH);
-      const pal = TERRAIN_PALETTE[terrain];
       const slabDepth = (BASE_SLAB_SKIRT + elev * BASE_ELEV_STEP) * camera.zoom;
 
-      // 좌측 3D 측면 슬래브
-      ctx.beginPath();
-      ctx.moveTo(cx - halfW, cy);
-      ctx.lineTo(cx, cy + halfH);
-      ctx.lineTo(cx, cy + halfH + slabDepth);
-      ctx.lineTo(cx - halfW, cy + slabDepth);
-      ctx.closePath();
-      ctx.fillStyle = pal.left;
-      ctx.fill();
+      fillTexturedSlabs(ctx, cx, cy, halfW, halfH, slabDepth, terrain, camera.zoom, mapAssets, x, y);
+      fillTexturedDiamond(ctx, cx, cy, halfW, halfH, terrain, elev, camera.zoom, mapAssets, x, y, timeMs, false);
 
-      // 우측 3D 측면 슬래브 (더 어두운 음영)
-      ctx.beginPath();
-      ctx.moveTo(cx + halfW, cy);
-      ctx.lineTo(cx, cy + halfH);
-      ctx.lineTo(cx, cy + halfH + slabDepth);
-      ctx.lineTo(cx + halfW, cy + slabDepth);
-      ctx.closePath();
-      ctx.fillStyle = pal.right;
-      ctx.fill();
+      // 하천 해안선 & 물거품
+      if (terrain === 'river') {
+        drawRiverShorelineDetails(ctx, grid, x, y, cx, cy, halfW, halfH, camera.zoom, timeMs);
+      }
+      if (terrain === 'bridge') {
+        drawUnifiedBridgeDeck(ctx, grid, x, y, cx, cy, halfW, halfH, camera.zoom);
+      }
 
-      // 타일 상판 다이아몬드
-      drawDiamond(ctx, cx, cy, halfW, halfH);
-      const topGrad = ctx.createLinearGradient(cx - halfW, cy - halfH, cx + halfW, cy + halfH);
-      topGrad.addColorStop(0, pal.topA);
-      topGrad.addColorStop(1, pal.topB);
-      ctx.fillStyle = topGrad;
-      ctx.fill();
-      ctx.strokeStyle = elev >= 1 ? 'rgba(235, 208, 140, 0.36)' : pal.rim;
-      ctx.lineWidth = Math.max(0.8, 1 * camera.zoom);
-      ctx.stroke();
+      // 영토 도색 워시 & 세력 경계선
+      if (territoryGrid) {
+        const owner = territoryGrid[y][x];
+        if (owner) {
+          drawRtk14TerritoryTileOverlay(
+            ctx,
+            owner,
+            cx,
+            cy,
+            halfW,
+            halfH,
+            {
+              n: y > 0 ? territoryGrid[y - 1][x] : null,
+              s: y < gridH - 1 ? territoryGrid[y + 1][x] : null,
+              e: x < gridW - 1 ? territoryGrid[y][x + 1] : null,
+              w: x > 0 ? territoryGrid[y][x - 1] : null,
+            },
+            camera.zoom,
+            timeMs,
+          );
+        }
+      }
 
+      // 고지대 낙하 그림자 (북서/북동 인접 저지대 강조)
+      if (elev === 0) {
+        const nearHigh = (y > 0 && (elevationGrid[y - 1]?.[x] ?? 0) >= 1) || (x > 0 && (elevationGrid[y]?.[x - 1] ?? 0) >= 1);
+        if (nearHigh) {
+          ctx.save();
+          drawDiamond(ctx, cx, cy, halfW, halfH);
+          ctx.fillStyle = 'rgba(18, 14, 10, 0.14)';
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+  }
+
+  // 4) 고대 군도(가도/석도) 패스 (교량 블록 내부 중복 지그재그 제외)
+  for (const r of roads) {
+    if (grid[r.fromY]?.[r.fromX] === 'bridge' && grid[r.toY]?.[r.toX] === 'bridge') continue;
+    const ea = elevationGrid[r.fromY]?.[r.fromX] ?? 0;
+    const eb = elevationGrid[r.toY]?.[r.toX] ?? 0;
+    roadsByEdge.push({
+      a: gridToIsoScreen(r.fromX, r.fromY, ea, camera, canvasW, canvasH, gridW, gridH),
+      b: gridToIsoScreen(r.toX, r.toY, eb, camera, canvasW, canvasH, gridW, gridH),
+    });
+  }
+  ctx.save();
+  ctx.lineCap = 'round';
+  for (const seg of roadsByEdge) {
+    ctx.strokeStyle = 'rgba(78, 58, 34, 0.36)';
+    ctx.lineWidth = Math.max(4, 9 * camera.zoom);
+    ctx.beginPath();
+    ctx.moveTo(seg.a.x, seg.a.y);
+    ctx.lineTo(seg.b.x, seg.b.y);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(214, 186, 132, 0.32)';
+    ctx.lineWidth = Math.max(2, 4.5 * camera.zoom);
+    ctx.beginPath();
+    ctx.moveTo(seg.a.x, seg.a.y);
+    ctx.lineTo(seg.b.x, seg.b.y);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // 5) 전술 하이라이트 (위협 범위 · 이동 가능 · 공격 가능)
+  for (let sum = 0; sum <= maxSum; sum++) {
+    const xStart = Math.max(0, sum - (gridH - 1));
+    const xEnd = Math.min(gridW - 1, sum);
+    for (let x = xStart; x <= xEnd; x++) {
+      const y = sum - x;
       const key = `${x},${y}`;
-      // 적 위협 범위 오버레이
+      const elev = elevationGrid[y]?.[x] ?? 0;
+      const { x: cx, y: cy } = gridToIsoScreen(x, y, elev, camera, canvasW, canvasH, gridW, gridH);
+
       if (threatKeys.has(key)) {
-        drawDiamond(ctx, cx, cy, halfW - 1, halfH - 0.5);
-        ctx.fillStyle = 'rgba(217, 118, 42, 0.16)';
+        drawDiamond(ctx, cx, cy, halfW - 1.5, halfH - 0.8);
+        ctx.fillStyle = 'rgba(222, 120, 44, 0.18)';
         ctx.fill();
         ctx.save();
         ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = 'rgba(242, 160, 82, 0.65)';
-        ctx.lineWidth = Math.max(1, 1.3 * camera.zoom);
+        ctx.strokeStyle = 'rgba(255, 170, 88, 0.72)';
+        ctx.lineWidth = Math.max(1.1, 1.4 * camera.zoom);
         ctx.stroke();
         ctx.restore();
       }
-      // 이동 가능 하이라이트
       if (reachableKeys.has(key)) {
-        drawDiamond(ctx, cx, cy, halfW - 1.5, halfH - 0.8);
-        ctx.fillStyle = 'rgba(84, 198, 224, 0.34)';
+        drawDiamond(ctx, cx, cy, halfW - 1.8, halfH - 1);
+        ctx.fillStyle = 'rgba(84, 212, 240, 0.34)';
         ctx.fill();
-        ctx.strokeStyle = '#92ebff';
-        ctx.lineWidth = Math.max(1.2, 2 * camera.zoom);
-        ctx.stroke();
-      }
-      // 공격/책략 대상 하이라이트
-      if (attackTileKeys.has(key)) {
-        const pulse = 0.3 + Math.sin(timeMs * 0.009) * 0.14;
-        drawDiamond(ctx, cx, cy, halfW - 1.5, halfH - 0.8);
-        ctx.fillStyle = `rgba(235, 78, 56, ${pulse})`;
-        ctx.fill();
-        ctx.strokeStyle = '#ff927d';
+        ctx.strokeStyle = '#9cf2ff';
         ctx.lineWidth = Math.max(1.4, 2.2 * camera.zoom);
         ctx.stroke();
       }
-
-      // 지형 디테일 오브젝트
-      drawTerrainDecor(ctx, terrain, cx, cy, camera.zoom, x, y, timeMs, lootedDepotKeys.has(key));
-
-      // 보물상자
-      const chest = chestMap.get(key);
-      if (chest) {
-        drawChest(ctx, cx, cy, camera.zoom, timeMs);
+      if (attackTileKeys.has(key)) {
+        const pulse = 0.34 + Math.sin(timeMs * 0.009) * 0.15;
+        drawDiamond(ctx, cx, cy, halfW - 1.8, halfH - 1);
+        ctx.fillStyle = `rgba(242, 76, 54, ${pulse})`;
+        ctx.fill();
+        ctx.strokeStyle = '#ff9d8a';
+        ctx.lineWidth = Math.max(1.5, 2.4 * camera.zoom);
+        ctx.stroke();
+      }
+      if (hoverTile && hoverTile.x === x && hoverTile.y === y) {
+        drawDiamond(ctx, cx, cy, halfW - 1, halfH - 0.6);
+        ctx.strokeStyle = 'rgba(255, 242, 182, 0.9)';
+        ctx.lineWidth = Math.max(1.5, 2 * camera.zoom);
+        ctx.stroke();
       }
     }
   }
 
-  // 유닛을 깊이(y + x) 순서로 정렬해 렌더링 (이동 보간 지원)
-  const renderUnits = units
-    .filter((u) => u.hp > 0)
-    .map((u) => {
-      let gx = u.x;
-      let gy = u.y;
-      if (moveAnim && moveAnim.uid === u.uid) {
-        const t = Math.min(1, Math.max(0, (timeMs - moveAnim.startTime) / moveAnim.durationMs));
-        const ease = 1 - Math.pow(1 - t, 3);
-        gx = moveAnim.fromX + (moveAnim.toX - moveAnim.fromX) * ease;
-        gy = moveAnim.fromY + (moveAnim.toY - moveAnim.fromY) * ease;
-      }
-      const elev = elevationGrid[Math.round(gy)]?.[Math.round(gx)] ?? 0;
-      return { unit: u, gx, gy, elev, depth: gx + gy };
-    })
-    .sort((a, b) => a.depth - b.depth);
-
-  for (const item of renderUnits) {
-    const { x: cx, y: cy } = gridToIsoScreen(item.gx, item.gy, item.elev, camera, canvasW, canvasH, gridW, gridH);
-    if (item.unit.uid === selectedUid || item.unit.uid === previewTargetUid) {
-      drawDiamond(ctx, cx, cy, halfW - 1, halfH - 0.5);
-      ctx.strokeStyle = item.unit.uid === previewTargetUid ? '#ff7d6b' : '#fae08a';
-      ctx.lineWidth = Math.max(1.8, 2.8 * camera.zoom);
-      ctx.stroke();
-    }
-    drawUnitSprite(
+  // 6) 병참 보급선 (삼국지 14 스타일)
+  if (showTerritory) {
+    drawSupplyLines(
       ctx,
-      item.unit,
-      cx,
-      cy,
-      halfW,
-      halfH,
+      grid,
+      units,
+      (gx, gy) => gridToIsoScreen(gx, gy, elevationGrid[gy]?.[gx] ?? 0, camera, canvasW, canvasH, gridW, gridH),
       camera.zoom,
-      item.unit.uid === selectedUid,
-      item.unit.uid === previewTargetUid,
-      dualPartnerUids.has(item.unit.uid),
       timeMs,
-      portraitCache,
+      allyFaction,
     );
   }
 
-  // 투사체 연출
+  // 7) 3D 랜드마크 스프라이트 + 보물상자 + 부대 진형 통합 깊이 정렬 패스
+  type DrawItem = { depth: number; draw: () => void };
+  const items: DrawItem[] = [];
+
+  for (let y = 0; y < gridH; y++) {
+    for (let x = 0; x < gridW; x++) {
+      const terrain = grid[y][x];
+      const elev = elevationGrid[y]?.[x] ?? 0;
+      const { x: cx, y: cy } = gridToIsoScreen(x, y, elev, camera, canvasW, canvasH, gridW, gridH);
+      const key = `${x},${y}`;
+      if (terrain === 'mountain' || terrain === 'forest' || terrain === 'castle' || terrain === 'depot' || terrain === 'fire') {
+        const owner = territoryGrid?.[y]?.[x] ?? null;
+        items.push({
+          depth: x + y - 0.12,
+          draw: () =>
+            drawLandmarkSprite(
+              ctx,
+              terrain,
+              cx,
+              cy,
+              camera.zoom,
+              x,
+              y,
+              timeMs,
+              lootedDepotKeys.has(key),
+              mapAssets,
+              terrain === 'castle' ? owner : null,
+              false,
+            ),
+        });
+      }
+      if (chestMap.has(key)) {
+        items.push({
+          depth: x + y + 0.05,
+          draw: () => drawChest(ctx, cx, cy, camera.zoom, timeMs),
+        });
+      }
+    }
+  }
+
+  for (const u of units) {
+    if (u.hp <= 0) continue;
+    let gx = u.x;
+    let gy = u.y;
+    if (moveAnim && moveAnim.uid === u.uid) {
+      const t = Math.min(1, Math.max(0, (timeMs - moveAnim.startTime) / moveAnim.durationMs));
+      const ease = 1 - Math.pow(1 - t, 3);
+      gx = moveAnim.fromX + (moveAnim.toX - moveAnim.fromX) * ease;
+      gy = moveAnim.fromY + (moveAnim.toY - moveAnim.fromY) * ease;
+    }
+    const elev = elevationGrid[Math.round(gy)]?.[Math.round(gx)] ?? 0;
+    const { x: cx, y: cy } = gridToIsoScreen(gx, gy, elev, camera, canvasW, canvasH, gridW, gridH);
+    items.push({
+      depth: gx + gy + 0.18,
+      draw: () => {
+        if (u.uid === selectedUid || u.uid === previewTargetUid) {
+          drawDiamond(ctx, cx, cy, halfW - 1.2, halfH - 0.6);
+          ctx.strokeStyle = u.uid === previewTargetUid ? '#ff7d6b' : '#fae08a';
+          ctx.lineWidth = Math.max(2, 3 * camera.zoom);
+          ctx.stroke();
+        }
+        drawUnitSprite(
+          ctx,
+          u,
+          cx,
+          cy,
+          halfW,
+          halfH,
+          camera.zoom,
+          u.uid === selectedUid,
+          u.uid === previewTargetUid,
+          dualPartnerUids.has(u.uid),
+          timeMs,
+          portraitCache,
+        );
+      },
+    });
+  }
+
+  items.sort((a, b) => a.depth - b.depth);
+  for (const item of items) item.draw();
+
+  // 8) 진군·공격 예측 궤적 화살표
+  const selectedUnit = selectedUid ? units.find((u) => u.uid === selectedUid && u.hp > 0) : null;
+  if (selectedUnit && selectedUnit.side === 'ally') {
+    const startPt = gridToIsoScreen(
+      selectedUnit.x,
+      selectedUnit.y,
+      elevationGrid[selectedUnit.y]?.[selectedUnit.x] ?? 0,
+      camera,
+      canvasW,
+      canvasH,
+      gridW,
+      gridH,
+    );
+    if (previewTargetUid) {
+      const target = units.find((u) => u.uid === previewTargetUid && u.hp > 0);
+      if (target) {
+        const endPt = gridToIsoScreen(
+          target.x,
+          target.y,
+          elevationGrid[target.y]?.[target.x] ?? 0,
+          camera,
+          canvasW,
+          canvasH,
+          gridW,
+          gridH,
+        );
+        drawMarchArrow(ctx, startPt, endPt, true, camera.zoom, timeMs);
+      }
+    } else if (hoverTile && reachableKeys.has(`${hoverTile.x},${hoverTile.y}`) && (hoverTile.x !== selectedUnit.x || hoverTile.y !== selectedUnit.y)) {
+      const endPt = gridToIsoScreen(
+        hoverTile.x,
+        hoverTile.y,
+        elevationGrid[hoverTile.y]?.[hoverTile.x] ?? 0,
+        camera,
+        canvasW,
+        canvasH,
+        gridW,
+        gridH,
+      );
+      drawMarchArrow(ctx, startPt, endPt, false, camera.zoom, timeMs);
+    }
+  }
+
+  // 9) 투사체 연출
   for (const proj of projectiles) {
     const p = (timeMs - proj.startTime) / proj.durationMs;
     if (p < 0 || p > 1) continue;
@@ -786,25 +1371,25 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
     const a = gridToIsoScreen(proj.fromX, proj.fromY, elevA, camera, canvasW, canvasH, gridW, gridH);
     const b = gridToIsoScreen(proj.toX, proj.toY, elevB, camera, canvasW, canvasH, gridW, gridH);
     const px = a.x + (b.x - a.x) * p;
-    const arc = Math.sin(p * Math.PI) * 34 * camera.zoom;
-    const py = a.y - 16 * camera.zoom + (b.y - a.y) * p - arc;
+    const arc = Math.sin(p * Math.PI) * 38 * camera.zoom;
+    const py = a.y - 18 * camera.zoom + (b.y - a.y) * p - arc;
 
     ctx.save();
     if (proj.kind === 'fire') {
       ctx.fillStyle = '#ff8a3d';
       ctx.beginPath();
-      ctx.arc(px, py, 9 * camera.zoom, 0, Math.PI * 2);
+      ctx.arc(px, py, 10 * camera.zoom, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#ffe588';
       ctx.beginPath();
-      ctx.arc(px, py, 4.5 * camera.zoom, 0, Math.PI * 2);
+      ctx.arc(px, py, 5 * camera.zoom, 0, Math.PI * 2);
       ctx.fill();
     } else if (proj.kind === 'ice') {
       ctx.fillStyle = '#8de8ff';
       ctx.beginPath();
-      ctx.moveTo(px, py - 9 * camera.zoom);
+      ctx.moveTo(px, py - 10 * camera.zoom);
       ctx.lineTo(px + 6 * camera.zoom, py);
-      ctx.lineTo(px, py + 9 * camera.zoom);
+      ctx.lineTo(px, py + 10 * camera.zoom);
       ctx.lineTo(px - 6 * camera.zoom, py);
       ctx.closePath();
       ctx.fill();
@@ -812,36 +1397,64 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
       ctx.strokeStyle = '#7bf2a6';
       ctx.lineWidth = 3 * camera.zoom;
       ctx.beginPath();
-      ctx.arc(b.x, b.y - 10 * camera.zoom, (12 + p * 26) * camera.zoom, 0, Math.PI * 2);
+      ctx.arc(b.x, b.y - 10 * camera.zoom, (14 + p * 28) * camera.zoom, 0, Math.PI * 2);
       ctx.stroke();
     } else {
       ctx.strokeStyle = proj.kind === 'slash' ? '#fff0bd' : '#ebd08c';
-      ctx.lineWidth = Math.max(2, 3 * camera.zoom);
+      ctx.lineWidth = Math.max(2, 3.2 * camera.zoom);
       ctx.beginPath();
-      ctx.moveTo(px - 10 * camera.zoom, py - 4 * camera.zoom);
-      ctx.lineTo(px + 10 * camera.zoom, py + 4 * camera.zoom);
+      ctx.moveTo(px - 11 * camera.zoom, py - 4 * camera.zoom);
+      ctx.lineTo(px + 11 * camera.zoom, py + 4 * camera.zoom);
       ctx.stroke();
     }
     ctx.restore();
   }
 
-  // 플로팅 데미지 · EXP · LEVEL UP! 팝업
+  // 10) 실시간 운무 & 기후 입자 (전장 위 분위기 완성)
+  drawAtmosphericCloudsAndParticles(ctx, canvasW, canvasH, theme, timeMs);
+
+  // 11) 플로팅 데미지 · EXP · LEVEL UP! 팝업
   for (const pop of popups) {
     const p = (timeMs - pop.startTime) / pop.durationMs;
     if (p < 0 || p > 1) continue;
     const pos = gridToIsoScreen(pop.gx, pop.gy, pop.elev, camera, canvasW, canvasH, gridW, gridH);
     const alpha = p < 0.7 ? 1 : (1 - p) / 0.3;
-    const rise = p * 44 * camera.zoom;
-    const fontSize = Math.round(Math.max(12, 16 * camera.zoom * (pop.scale ?? 1)));
+    const rise = p * 46 * camera.zoom;
+    const fontSize = Math.round(Math.max(13, 17 * camera.zoom * (pop.scale ?? 1)));
     ctx.save();
     ctx.globalAlpha = Math.max(0, alpha);
     ctx.font = `900 ${fontSize}px "Noto Serif KR", sans-serif`;
     ctx.textAlign = 'center';
     ctx.strokeStyle = '#120b07';
     ctx.lineWidth = 4;
-    ctx.strokeText(pop.text, pos.x, pos.y - 36 * camera.zoom - rise);
+    ctx.strokeText(pop.text, pos.x, pos.y - 40 * camera.zoom - rise);
     ctx.fillStyle = pop.color;
-    ctx.fillText(pop.text, pos.x, pos.y - 36 * camera.zoom - rise);
+    ctx.fillText(pop.text, pos.x, pos.y - 40 * camera.zoom - rise);
     ctx.restore();
   }
+
+  // 12) 좌상단 고전 방위 나침반 인장
+  ctx.save();
+  ctx.fillStyle = 'rgba(18, 13, 9, 0.72)';
+  ctx.strokeStyle = 'rgba(224, 188, 108, 0.65)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(38, 38, 22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#ebd08c';
+  ctx.font = '700 9px "Noto Serif KR", serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('NE', 52, 27);
+  ctx.fillText('NW', 24, 27);
+  ctx.fillText('SW', 24, 53);
+  ctx.fillText('SE', 52, 53);
+  ctx.strokeStyle = 'rgba(242, 206, 120, 0.5)';
+  ctx.beginPath();
+  ctx.moveTo(28, 30);
+  ctx.lineTo(48, 46);
+  ctx.moveTo(48, 30);
+  ctx.lineTo(28, 46);
+  ctx.stroke();
+  ctx.restore();
 }

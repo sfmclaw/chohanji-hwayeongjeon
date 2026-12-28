@@ -51,6 +51,13 @@ import {
   type MoveAnimationState,
   type ProjectileEffect,
 } from '../renderer/isometricRenderer';
+import {
+  createEmptyMapAssetBundle,
+  loadImageWithRetry,
+  preloadMapAssets,
+  type MapAssetBundle,
+} from '../renderer/mapAssetLoader';
+import { computeRoadGraph } from '../renderer/rtk14MapEffects';
 import type {
   AttackAngleRelation,
   BattleSummaryPayload,
@@ -149,6 +156,10 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   const [undoSnap, setUndoSnap] = useState<{ uid: string; x: number; y: number; isoFacing: IsoDirection } | null>(null);
   const [previewTargetUid, setPreviewTargetUid] = useState<string | null>(null);
   const [showThreat, setShowThreat] = useState(false);
+  const [showTerritory, setShowTerritory] = useState(true);
+  const hoverTileRef = useRef<{ x: number; y: number } | null>(null);
+  const mapAssetsRef = useRef<MapAssetBundle>(createEmptyMapAssetBundle());
+  const roadSegments = useMemo(() => computeRoadGraph(stage.grid), [stage.grid]);
 
   // 연출 모달 상태
   const [cutinData, setCutinData] = useState<{
@@ -164,13 +175,13 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   const [activeDuel, setActiveDuel] = useState<{ allyUid: string; enemyUid: string } | null>(null);
   const [activeDebate, setActiveDebate] = useState<{ allyUid: string; enemyUid: string } | null>(null);
 
-  // 2.5D Canvas 카메라 & 애니메이션 refs
+  // 2.5D Canvas 카메라 & 애니메이션 refs (108x54 타일 규격 맞춤)
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [camera, setCamera] = useState<IsoCamera>(() => ({
     panX: 0,
     panY: 0,
-    zoom: typeof window !== 'undefined' && window.innerWidth < 640 ? 0.64 : 0.94,
+    zoom: typeof window !== 'undefined' && window.innerWidth < 640 ? 0.33 : 0.84,
   }));
   const cameraRef = useRef(camera);
   cameraRef.current = camera;
@@ -179,6 +190,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   const projectilesRef = useRef<ProjectileEffect[]>([]);
   const popupsRef = useRef<FloatingPopup[]>([]);
   const portraitCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const portraitLoadingRef = useRef<Set<string>>(new Set());
   const dragRef = useRef<{ active: boolean; startX: number; startY: number; basePanX: number; basePanY: number; moved: boolean }>({
     active: false,
     startX: 0,
@@ -218,15 +230,24 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     });
   };
 
-  // 초상 이미지 캐시 프리로드
+  // RTK14 맵 에셋(14종) 비동기 프리로드
+  useEffect(() => {
+    return preloadMapAssets((bundle) => {
+      mapAssetsRef.current = bundle;
+    });
+  }, []);
+
+  // 초상 이미지 캐시 프리로드 (재시도 백오프 내장)
   useEffect(() => {
     const cache = portraitCacheRef.current;
+    const loading = portraitLoadingRef.current;
     for (const u of units) {
       const off = OFFICER_MAP[u.officerId];
-      if (!off || cache.has(off.bustUrl)) continue;
-      const img = new Image();
-      img.src = off.bustUrl;
-      cache.set(off.bustUrl, img);
+      if (!off || cache.has(off.bustUrl) || loading.has(off.bustUrl)) continue;
+      loading.add(off.bustUrl);
+      loadImageWithRetry(off.bustUrl, (img) => {
+        cache.set(off.bustUrl, img);
+      });
     }
   }, [units]);
 
@@ -353,6 +374,10 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     dualPartnerUids,
     selectedUid,
     previewTargetUid,
+    showTerritory,
+    roadSegments,
+    chapter: stage.chapter,
+    allyFaction: state.faction,
   });
   renderStateRef.current = {
     grid,
@@ -367,6 +392,10 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     dualPartnerUids,
     selectedUid,
     previewTargetUid,
+    showTerritory,
+    roadSegments,
+    chapter: stage.chapter,
+    allyFaction: state.faction,
   };
 
   // Canvas 리사이즈 & rAF 렌더링 루프
@@ -385,8 +414,8 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       canvas.height = Math.floor(h * dpr);
       canvas.style.width = `${w}px`;
       canvas.style.height = `${h}px`;
-      if (w < 520 && cameraRef.current.zoom > 0.72) {
-        setCamera({ panX: 0, panY: 0, zoom: 0.56 });
+      if (w < 520 && cameraRef.current.zoom > 0.45) {
+        setCamera({ panX: 0, panY: 0, zoom: 0.33 });
       }
     };
     resize();
@@ -433,6 +462,12 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
           projectiles: projectilesRef.current,
           popups: popupsRef.current,
           portraitCache: portraitCacheRef.current,
+          mapAssets: mapAssetsRef.current,
+          chapter: rs.chapter,
+          allyFaction: rs.allyFaction,
+          showTerritory: rs.showTerritory,
+          hoverTile: hoverTileRef.current,
+          roadSegments: rs.roadSegments,
         });
       }
       raf = window.requestAnimationFrame(tick);
@@ -732,6 +767,21 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (canvas && !dragRef.current.active) {
+      const rect = canvas.getBoundingClientRect();
+      hoverTileRef.current = isoScreenToGrid(
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        cameraRef.current,
+        rect.width,
+        rect.height,
+        grid[0].length,
+        grid.length,
+        elevationGrid,
+      );
+      return;
+    }
     if (!dragRef.current.active) return;
     const dx = e.clientX - dragRef.current.startX;
     const dy = e.clientY - dragRef.current.startY;
@@ -1114,7 +1164,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
               type="button"
               className="btn-koei btn-koei-sm"
               aria-label="축소"
-              onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.5, Number((c.zoom - 0.14).toFixed(2))) }))}
+              onClick={() => setCamera((c) => ({ ...c, zoom: Math.max(0.28, Number((c.zoom - 0.14).toFixed(2))) }))}
             >
               <ZoomOut size={13} />
             </button>
@@ -1122,16 +1172,24 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
               type="button"
               className="btn-koei btn-koei-sm"
               aria-label="확대"
-              onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(1.45, Number((c.zoom + 0.14).toFixed(2))) }))}
+              onClick={() => setCamera((c) => ({ ...c, zoom: Math.min(1.5, Number((c.zoom + 0.14).toFixed(2))) }))}
             >
               <ZoomIn size={13} />
             </button>
             <button
               type="button"
               className="btn-koei btn-koei-sm"
-              onClick={() => setCamera({ panX: 0, panY: 0, zoom: window.innerWidth < 640 ? 0.64 : 0.94 })}
+              onClick={() => setCamera({ panX: 0, panY: 0, zoom: window.innerWidth < 640 ? 0.33 : 0.84 })}
             >
               <Compass size={13} /> 중앙
+            </button>
+            <button
+              id="btn-toggle-territory"
+              type="button"
+              className={`btn-koei btn-koei-sm ${showTerritory ? 'btn-koei-jade' : ''}`}
+              onClick={() => setShowTerritory((v) => !v)}
+            >
+              영토·병참
             </button>
             <button
               type="button"
