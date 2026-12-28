@@ -14,19 +14,27 @@ import {
 import { TREASURES } from '../src/data/treasures';
 import {
   addBondPoints,
+  autoOptimizeDeployRoster,
+  buyAndEquipBlacksmithItem,
   buyConsumable,
   buyEquipment,
+  computeDomesticBonuses,
   createInitialGameState,
   equipBlacksmithItem,
   equipTreasure,
   executeDomesticCommand,
   forgeOfficerEquipment,
   getBondAssistRate,
+  getDiscountedPrice,
   getEffectiveStats,
+  previewDomesticCommand,
   promoteOfficerClass,
   promoteOfficerRank,
+  recommendDomesticOfficers,
+  reorderDeployOfficer,
   replenishOfficerTroops,
   resolvePrisonerAction,
+  setWarDoctrine,
   swearDualBond,
   toggleDeployOfficer,
 } from '../src/engine/domesticEngine';
@@ -470,3 +478,96 @@ describe('《초한지 화영전》 삼국지 14(RTK14)급 전장 그래픽 에�
     expect(flat.some((t) => t === 'chu')).toBe(true);
   });
 });
+
+describe('《초한지 화영전》 v2.2.0 내정 전면 개편 · 군략 · 편의 기능 검증', () => {
+  it('내정·시설 고해상도 WebP 4종이 public/assets/domestic 하위에 실존한다', () => {
+    for (const name of [
+      'chohan_continent_map',
+      'bg_barracks_drill',
+      'bg_blacksmith_forge',
+      'bg_prison_pavilion',
+    ]) {
+      expect(assetExists(`./assets/domestic/${name}.webp`), `누락 내정 에셋: ${name}`).toBe(true);
+    }
+  });
+
+  it('상업·개간·민심 실효 보너스 및 상점 할인(70+ 5%, 90+ 10%)이 정확히 동작한다', () => {
+    const s = createInitialGameState('han', 'koei');
+    expect(getDiscountedPrice(200, s.domestic.commerce)).toBe(200);
+    expect(getDiscountedPrice(200, 75)).toBe(190);
+    expect(getDiscountedPrice(200, 95)).toBe(180);
+
+    const highDom = { ...s.domestic, commerce: 92, agriculture: 85, order: 90, training: 75 };
+    const b = computeDomesticBonuses(highDom);
+    expect(b.shopDiscountPct).toBe(10);
+    expect(b.marchingFoodSavePct).toBeGreaterThanOrEqual(12);
+    expect(b.moraleBonus).toBeGreaterThan(8);
+    expect(b.spiritBonus).toBe(10);
+    expect(b.chapterTaxGold).toBeGreaterThan(350);
+    expect(b.chapterHarvestFood).toBeGreaterThan(500);
+    expect(b.chapterVolunteerTroops).toBeGreaterThan(900);
+  });
+
+  it('최적 담당관 추천·예상치 미리보기·회심 대성공(×1.45)·치안 의용병 지급이 동작한다', () => {
+    const han = createInitialGameState('han', 'koei');
+    const ranked = recommendDomesticOfficers(han, 'commerce');
+    expect(ranked.length).toBe(han.recruitedIds.length);
+    expect(ranked[0].officerId).toBe('xiaohe');
+
+    const prev = previewDomesticCommand(han, 'commerce', 'xiaohe');
+    const normal = executeDomesticCommand(han, 'commerce', 'xiaohe', () => 0.99);
+    const great = executeDomesticCommand(han, 'commerce', 'xiaohe', () => 0.01);
+    expect(normal.nextState.domestic.gold - han.domestic.gold).toBe(prev.goldGain);
+    expect(great.nextState.domestic.gold - han.domestic.gold).toBe(Math.round(prev.goldGain * 1.45));
+    expect(great.nextState.lastCouncilReport?.isGreatSuccess).toBe(true);
+
+    const orderRes = executeDomesticCommand(han, 'order', 'lvzhi', () => 0.99);
+    expect(orderRes.nextState.domestic.reserveTroops).toBeGreaterThan(han.domestic.reserveTroops);
+  });
+
+  it('원클릭 구매·장착, 진용 순서 교대, 자동 정예 편성, 군략 채택이 동작한다', () => {
+    let s = createInitialGameState('han', 'story');
+    const boughtEquipped = buyAndEquipBlacksmithItem(s, 'lvzhi', 'wpn_bronze_halberd');
+    expect(boughtEquipped.nextState.officerProgress.lvzhi.equipment.weapon).toBe('wpn_bronze_halberd');
+    expect(boughtEquipped.nextState.equipmentStock.wpn_bronze_halberd ?? 0).toBe(0);
+
+    const beforeFirst = s.deployRoster[0];
+    const beforeSecond = s.deployRoster[1];
+    s = reorderDeployOfficer(boughtEquipped.nextState, beforeSecond, 'left').nextState;
+    expect(s.deployRoster[0]).toBe(beforeSecond);
+    expect(s.deployRoster[1]).toBe(beforeFirst);
+
+    s = autoOptimizeDeployRoster(s, 7).nextState;
+    expect(s.deployRoster).toHaveLength(7);
+    expect(s.deployRoster[0]).toBe('liubang');
+
+    s = setWarDoctrine(s, 'supply_guard').nextState;
+    expect(s.warDoctrine).toBe('supply_guard');
+  });
+
+  it('전장 초기화와 군량 소비에 민심·개간·출진 군략 효과가 실제로 반영된다', () => {
+    const s = createInitialGameState('han', 'koei');
+    const stage = CAMPAIGN_STAGES[0];
+    const baseUnits = initBattleUnits(stage, 'han', 'koei', 55, s.equippedTreasures, 0, s.officerProgress, s.deployRoster);
+    const rushUnits = initBattleUnits(stage, 'han', 'koei', 55, s.equippedTreasures, 0, s.officerProgress, s.deployRoster, {
+      order: 90,
+      doctrine: 'vanguard_rush',
+    });
+    const heartUnits = initBattleUnits(stage, 'han', 'koei', 55, s.equippedTreasures, 0, s.officerProgress, s.deployRoster, {
+      order: 90,
+      doctrine: 'hearts_and_minds',
+    });
+
+    expect(rushUnits[0].spirit).toBeGreaterThan(baseUnits[0].spirit + 20);
+    expect(heartUnits[0].morale).toBeGreaterThan(baseUnits[0].morale);
+    expect(heartUnits[0].morale).toBe(Math.min(120, baseUnits[0].morale + 21));
+    const baseEnemy = baseUnits.find((u) => u.side === 'enemy')!;
+    const heartEnemy = heartUnits.find((u) => u.side === 'enemy')!;
+    expect(heartEnemy.morale).toBeLessThan(baseEnemy.morale);
+
+    const foodBase = consumeTurnFood(2000, baseUnits);
+    const foodSaved = consumeTurnFood(2000, baseUnits, { agriculture: 90, doctrine: 'supply_guard' });
+    expect(foodSaved.consumed).toBeLessThan(foodBase.consumed);
+  });
+});
+

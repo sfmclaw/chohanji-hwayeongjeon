@@ -18,6 +18,7 @@ import type {
   TacticalUnit,
   TerrainType,
   UnitClassId,
+  WarDoctrineId,
 } from '../types/game';
 
 export interface TerrainMeta {
@@ -154,10 +155,18 @@ export function initBattleUnits(
   enemyMoralePenalty = 0,
   officerProgressMap?: Record<string, OfficerProgress>,
   customDeployRoster?: string[],
+  battleMods?: { order?: number; doctrine?: WarDoctrineId },
 ): TacticalUnit[] {
   const defaultAllySpawns = faction === 'chu' ? stage.chuAllies : stage.hanAllies;
   const enemySpawns = faction === 'chu' ? stage.chuEnemies : stage.hanEnemies;
   const enemyTroopMult = difficulty === 'story' ? 0.85 : difficulty === 'koei' ? 1.0 : 1.18;
+  const orderVal = battleMods?.order;
+  const orderMoraleBonus = orderVal !== undefined ? Math.max(0, Math.round((orderVal - 55) * 0.32)) : 0;
+  const orderSpiritBonus = orderVal !== undefined ? (orderVal >= 85 ? 10 : orderVal >= 70 ? 5 : 0) : 0;
+  const doctrine = battleMods?.doctrine;
+  const doctrineAllyMorale = doctrine === 'hearts_and_minds' ? 10 : 0;
+  const doctrineAllySpirit = doctrine === 'vanguard_rush' ? 20 : 0;
+  const doctrineEnemyMoralePenalty = doctrine === 'hearts_and_minds' ? 8 : 0;
 
   const units: TacticalUnit[] = [];
 
@@ -188,8 +197,8 @@ export function initBattleUnits(
       maxHp: maxTroops,
       mp: maxMp,
       maxMp,
-      morale: Math.min(120, 98 + Math.round(stats.cha * 0.12)),
-      spirit: 35,
+      morale: Math.min(120, 98 + Math.round(stats.cha * 0.12) + orderMoraleBonus + doctrineAllyMorale),
+      spirit: Math.min(100, 35 + orderSpiritBonus + doctrineAllySpirit),
       hasMoved: false,
       hasActed: false,
       statuses: {},
@@ -223,7 +232,7 @@ export function initBattleUnits(
       maxHp: maxTroops,
       mp: maxMp,
       maxMp,
-      morale: Math.max(55, 92 - enemyMoralePenalty + (difficulty === 'hegemon' ? 12 : 0)),
+      morale: Math.max(55, 92 - enemyMoralePenalty - doctrineEnemyMoralePenalty + (difficulty === 'hegemon' ? 12 : 0)),
       spirit: 25,
       hasMoved: false,
       hasActed: false,
@@ -846,10 +855,17 @@ export function executeDualBondSkill(
 export function consumeTurnFood(
   currentFood: number,
   units: TacticalUnit[],
+  options?: { agriculture?: number; doctrine?: WarDoctrineId },
 ): { nextFood: number; consumed: number; isStarving: boolean } {
-  const consumed = units
+  const baseConsumed = units
     .filter((u) => u.side === 'ally' && u.hp > 0)
     .reduce((sum, u) => sum + Math.max(18, Math.round(u.hp / 160)), 0);
+  const agriSavePct =
+    options?.agriculture !== undefined
+      ? Math.min(20, Math.max(0, Math.floor((options.agriculture - 50) * 0.4)))
+      : 0;
+  const doctrineMult = options?.doctrine === 'supply_guard' ? 0.75 : 1;
+  const consumed = Math.max(10, Math.round(baseConsumed * ((100 - agriSavePct) / 100) * doctrineMult));
   const nextFood = Math.max(0, currentFood - consumed);
   return { nextFood, consumed, isStarving: nextFood <= 0 };
 }

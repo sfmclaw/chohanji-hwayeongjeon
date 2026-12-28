@@ -5,8 +5,11 @@ import { OFFICER_MAP } from './data/officers';
 import { audioEngine } from './engine/audioEngine';
 import {
   addBondPoints,
+  autoOptimizeDeployRoster,
+  buyAndEquipBlacksmithItem,
   buyConsumable,
   buyEquipment,
+  computeDomesticBonuses,
   computeMaxTroops,
   createInitialGameState,
   equipBlacksmithItem,
@@ -15,9 +18,11 @@ import {
   forgeOfficerEquipment,
   promoteOfficerClass,
   promoteOfficerRank,
+  reorderDeployOfficer,
   replenishAllDeployedTroops,
   replenishOfficerTroops,
   resolvePrisonerAction,
+  setWarDoctrine,
   swearDualBond,
   toggleDeployOfficer,
   type DomesticCommandId,
@@ -219,8 +224,18 @@ export const App: React.FC = () => {
       if (gameState.chapter === 5 && !nextRecruited.includes('yingbu')) nextRecruited.push('yingbu');
     }
 
-    const rewardGold = (summary.featAchieved ? stage.feat.rewardGold : summary.isTraining ? 180 : 260) + summary.goldLooted;
-    const nextFood = Math.max(0, gameState.domestic.food - summary.foodSpent + summary.foodLooted + (summary.isTraining ? 180 : 420));
+    const domesticBonus = computeDomesticBonuses(gameState.domestic);
+    const spoilsMult = gameState.warDoctrine === 'spoils_hunt' ? 1.25 : 1;
+    const baseBattleGold = (summary.featAchieved ? stage.feat.rewardGold : summary.isTraining ? 180 : 260) + summary.goldLooted;
+    const rewardGold = Math.round(baseBattleGold * spoilsMult);
+    const taxGold = summary.isTraining ? Math.round(domesticBonus.chapterTaxGold * 0.4) : domesticBonus.chapterTaxGold;
+    const harvestFood = summary.isTraining ? Math.round(domesticBonus.chapterHarvestFood * 0.4) : domesticBonus.chapterHarvestFood;
+    const volunteerTroops = summary.isTraining ? Math.round(domesticBonus.chapterVolunteerTroops * 0.4) : domesticBonus.chapterVolunteerTroops;
+    const lootedFoodBonus = Math.round(summary.foodLooted * spoilsMult);
+    const nextFood = Math.max(
+      0,
+      gameState.domestic.food - summary.foodSpent + lootedFoodBonus + harvestFood + (summary.isTraining ? 180 : 420),
+    );
 
     const cleared = summary.isTraining
       ? gameState.clearedChapters
@@ -231,6 +246,7 @@ export const App: React.FC = () => {
     const capMsg = summary.capturedOfficerIds.length > 0
       ? ` 포로 ${summary.capturedOfficerIds.length}명을 심문옥에 압송했습니다!`
       : '';
+    const victorySummary = `${stage.title} 승전! (${grade}등급 · ${summary.turns}턴 · 전리금 +${rewardGold}냥 · 세수 +${taxGold}냥 · 군량 노획 +${lootedFoodBonus}석 · 수확 +${harvestFood}석 · 의용병 +${volunteerTroops.toLocaleString()}명)${capMsg}`;
 
     commitState({
       ...gameState,
@@ -246,14 +262,19 @@ export const App: React.FC = () => {
       captives: nextCaptives,
       domestic: {
         ...gameState.domestic,
-        gold: gameState.domestic.gold + rewardGold,
+        gold: gameState.domestic.gold + rewardGold + taxGold,
         food: nextFood,
+        reserveTroops: gameState.domestic.reserveTroops + volunteerTroops,
         actionPoints: gameState.domestic.maxActionPoints,
       },
-      tacticalLog: [
-        `${stage.title} 승전! (${grade}등급 · ${summary.turns}턴 · 금 +${rewardGold}냥 · 군량 노획 +${summary.foodLooted}석)${capMsg}`,
-        ...gameState.tacticalLog,
-      ].slice(0, 16),
+      lastCouncilReport: {
+        speakerId: gameState.faction === 'chu' ? 'fanzeng' : 'zhangliang',
+        title: `${stage.locationName} 승전 결산 (${grade}등급)`,
+        detail: victorySummary,
+        isGreatSuccess: grade === 'S',
+        timestamp: Date.now(),
+      },
+      tacticalLog: [victorySummary, ...gameState.tacticalLog].slice(0, 16),
     });
   };
 
@@ -338,6 +359,7 @@ export const App: React.FC = () => {
               onReplenishOfficer={(oid) => commitState(replenishOfficerTroops(gameState, oid).nextState)}
               onReplenishAll={() => commitState(replenishAllDeployedTroops(gameState).nextState)}
               onBuyEquipment={(itemId) => commitState(buyEquipment(gameState, itemId).nextState)}
+              onBuyAndEquip={(oid, itemId) => commitState(buyAndEquipBlacksmithItem(gameState, oid, itemId).nextState)}
               onEquipBlacksmith={(oid, itemId) => commitState(equipBlacksmithItem(gameState, oid, itemId).nextState)}
               onForgeEquipment={(oid, slot) => commitState(forgeOfficerEquipment(gameState, oid, slot).nextState)}
               onBuyConsumable={(cid) => commitState(buyConsumable(gameState, cid, 1).nextState)}
@@ -346,6 +368,12 @@ export const App: React.FC = () => {
               onPromoteClass={(oid) => commitState(promoteOfficerClass(gameState, oid).nextState)}
               onSwearDual={(dualId) => commitState(swearDualBond(gameState, dualId).nextState)}
               onOpenPrisoner={(oid) => setPrisonerOfficerId(oid)}
+              onReorderDeploy={(oid, dir) => commitState(reorderDeployOfficer(gameState, oid, dir).nextState)}
+              onAutoDeploy={() => {
+                const maxSlots = getStageByChapter(gameState.chapter).maxDeploySlots ?? 7;
+                commitState(autoOptimizeDeployRoster(gameState, maxSlots).nextState);
+              }}
+              onSelectDoctrine={(doctrineId) => commitState(setWarDoctrine(gameState, doctrineId).nextState)}
             />
           )}
 

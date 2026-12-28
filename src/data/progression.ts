@@ -5,6 +5,7 @@ import type {
   EquipmentItem,
   KoeiStats,
   UnitClassId,
+  WarDoctrineId,
 } from '../types/game';
 
 /**
@@ -350,3 +351,55 @@ export const DUAL_BOND_SKILLS: DualBondSkill[] = [
 export const DUAL_SKILL_MAP: Record<string, DualBondSkill> = Object.fromEntries(
   DUAL_BOND_SKILLS.map((d) => [d.id, d]),
 );
+
+/**
+ * 출진 군략(軍略) 4종 — 출격 전 군막 본영에서 택일해 다음 전장에 실전 효과 적용
+ */
+export interface WarDoctrineDef {
+  id: WarDoctrineId;
+  name: string;
+  hanja: string;
+  shortEffect: string;
+  description: string;
+  accent: 'crimson' | 'jade' | 'gold' | 'amber';
+}
+
+export const WAR_DOCTRINES: WarDoctrineDef[] = [
+  {
+    id: 'vanguard_rush',
+    name: '질풍선봉령',
+    hanja: '疾風先鋒',
+    shortEffect: '초기 투지 +20',
+    description: '선봉의 기세를 끌어올려 아군 전원 초기 투지 +20으로 출진합니다. 초반 오의·합체 오의 개방에 유리합니다.',
+    accent: 'crimson',
+  },
+  {
+    id: 'supply_guard',
+    name: '견벽병참령',
+    hanja: '堅壁兵站',
+    shortEffect: '군량 소모 -25%',
+    description: '치중대와 보급선을 정돈하여 매 턴 전장 행군 군량 소모를 25% 절감합니다. 장기전에 탁월합니다.',
+    accent: 'jade',
+  },
+  {
+    id: 'hearts_and_minds',
+    name: '공심위상령',
+    hanja: '攻心爲上',
+    shortEffect: '아군 사기+10 · 적 -8',
+    description: '명분을 천하에 선포하여 아군 초기 사기 +10, 적군 초기 사기 -8을 부여합니다. 회유·치명타전에 강합니다.',
+    accent: 'gold',
+  },
+  {
+    id: 'spoils_hunt',
+    name: '군자수색령',
+    hanja: '軍資搜索',
+    shortEffect: 'EXP +20% · 전리품 +25%',
+    description: '별동 수색대를 편성하여 전투 경험치 +20% 및 승전 군자금·노획 군량 보상을 25% 증폭합니다.',
+    accent: 'amber',
+  },
+];
+
+export const WAR_DOCTRINE_MAP: Record<WarDoctrineId, WarDoctrineDef> = Object.fromEntries(
+  WAR_DOCTRINES.map((d) => [d.id, d]),
+) as Record<WarDoctrineId, WarDoctrineDef>;
+

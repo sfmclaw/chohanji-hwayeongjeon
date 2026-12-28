@@ -375,6 +375,16 @@ export interface BattleSummaryPayload {
   survivingUnits: Array<{ officerId: string; troops: number; level: number; exp: number }>;
 }
 
+export type WarDoctrineId = 'vanguard_rush' | 'supply_guard' | 'hearts_and_minds' | 'spoils_hunt';
+
+export interface CouncilReportBanner {
+  speakerId: string;
+  title: string;
+  detail: string;
+  isGreatSuccess?: boolean;
+  timestamp: number;
+}
+
 export interface GameState {
   faction: PlayableFactionId;
   difficulty: DifficultyId;
@@ -397,6 +407,9 @@ export interface GameState {
   deployRoster: string[];
   swornDualIds: string[];
   fastCombat: boolean;
+  // v2.2 내정 실효화 · 출진 군략 · 어전 보고 배너
+  warDoctrine?: WarDoctrineId;
+  lastCouncilReport?: CouncilReportBanner;
 }
 
 export interface SaveSlotMeta {

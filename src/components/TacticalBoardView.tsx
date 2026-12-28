@@ -130,6 +130,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       state.enemyMoralePenaltyNext,
       state.officerProgress,
       state.deployRoster,
+      { order: state.domestic.order, doctrine: state.warDoctrine },
     ),
   );
 
@@ -259,10 +260,11 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   const isStarving = battleFood <= 0;
   const estTurnFoodCost = useMemo(
     () =>
-      units
-        .filter((u) => u.side === 'ally' && u.hp > 0)
-        .reduce((sum, u) => sum + Math.max(18, Math.round(u.hp / 160)), 0),
-    [units],
+      consumeTurnFood(battleFood, units, {
+        agriculture: state.domestic.agriculture,
+        doctrine: state.warDoctrine,
+      }).consumed,
+    [battleFood, units, state.domestic.agriculture, state.warDoctrine],
   );
 
   const reachableKeys = useMemo(() => {
@@ -556,6 +558,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     setUndoSnap(null);
 
     const applyResult = () => {
+      const gainedExp = Math.round(res.expGain * (state.warDoctrine === 'spoils_hunt' ? 1.2 : 1));
       const { updatedUnit: expAtk, leveledUp } = grantUnitExp(
         {
           ...attacker,
@@ -564,7 +567,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
           hasActed: true,
           spirit: Math.min(100, attacker.spirit + 26),
         },
-        res.expGain,
+        gainedExp,
       );
 
       const nextUnits = units.map((u) => {
@@ -584,7 +587,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       if (res.counterDamage > 0) {
         addPopup(attacker.x, attacker.y, `-${res.counterDamage.toLocaleString()}`, '#ffb3a6', 0.92);
       }
-      addPopup(attacker.x, attacker.y - 0.35, `+${res.expGain} EXP`, '#9ae6ff', 0.85);
+      addPopup(attacker.x, attacker.y - 0.35, `+${gainedExp} EXP`, '#9ae6ff', 0.85);
       if (leveledUp) {
         audioEngine.playSfx('heal');
         addPopup(attacker.x, attacker.y - 0.7, `LEVEL UP! Lv.${expAtk.level}`, '#ffe985', 1.25);
@@ -653,6 +656,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
           activeStratagem === 'fire' ? 'fire' : activeStratagem === 'freeze' ? 'ice' : 'heal',
         );
         audioEngine.playSfx(activeStratagem === 'fire' ? 'fire' : 'heal');
+        const stratExp = Math.round(stratRes.expGain * (state.warDoctrine === 'spoils_hunt' ? 1.2 : 1));
         const { updatedUnit: expCaster, leveledUp } = grantUnitExp(
           {
             ...selectedUnit,
@@ -661,7 +665,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
             spirit: Math.min(100, selectedUnit.spirit + 22),
             isoFacing: vectorToIsoDirection(occupant.x - selectedUnit.x, occupant.y - selectedUnit.y),
           },
-          stratRes.expGain,
+          stratExp,
         );
         const nextUnits = units.map((u) => {
           if (u.uid === occupant.uid) return stratRes.updatedTarget;
@@ -881,7 +885,10 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     setUndoSnap(null);
     setPreviewTargetUid(null);
 
-    const foodRes = consumeTurnFood(battleFood, units);
+    const foodRes = consumeTurnFood(battleFood, units, {
+      agriculture: state.domestic.agriculture,
+      doctrine: state.warDoctrine,
+    });
     setBattleFood(foodRes.nextFood);
     setFoodSpent((s) => s + foodRes.consumed);
     pushLog(`행군 군량 -${foodRes.consumed}석 소모 (잔여 ${foodRes.nextFood.toLocaleString()}석).`);
@@ -991,9 +998,10 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
 
     let nextUnits = units;
     if (res === 'ally') {
+      const duelExp = Math.round(65 * (state.warDoctrine === 'spoils_hunt' ? 1.2 : 1));
       const { updatedUnit: expAlly } = grantUnitExp(
         { ...allyUnit, morale: Math.min(120, allyUnit.morale + 15), spirit: Math.min(100, allyUnit.spirit + 35), hasActed: true },
-        65,
+        duelExp,
       );
       nextUnits = units.map((u) => {
         if (u.uid === enemyUnit.uid) return { ...u, hp: 0 };
@@ -1004,7 +1012,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
         setCapturedOfficerIds((prev) => (prev.includes(eOff.id) ? prev : [...prev, eOff.id]));
       }
       addPopup(enemyUnit.x, enemyUnit.y, isMonarch ? '격파!' : '생포!!', '#ffe57a', 1.3);
-      pushLog(`단기접전 완승! ${eOff.name} 부대 궤멸 (+65 EXP${isMonarch ? '' : ' · 100% 생포 성공!'})`);
+      pushLog(`단기접전 완승! ${eOff.name} 부대 궤멸 (+${duelExp} EXP${isMonarch ? '' : ' · 100% 생포 성공!'})`);
     } else if (res === 'enemy') {
       nextUnits = units.map((u) =>
         u.uid === allyUnit.uid ? { ...u, hp: Math.max(400, Math.round(u.hp * 0.5)), morale: Math.max(30, u.morale - 15), hasActed: true } : u,
@@ -1029,7 +1037,8 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     const eOff = OFFICER_MAP[enemyUnit.officerId];
     let nextUnits = units;
     if (res === 'ally') {
-      const { updatedUnit: expAlly } = grantUnitExp({ ...allyUnit, hasActed: true }, 55);
+      const persuadeExp = Math.round(55 * (state.warDoctrine === 'spoils_hunt' ? 1.2 : 1));
+      const { updatedUnit: expAlly } = grantUnitExp({ ...allyUnit, hasActed: true }, persuadeExp);
       nextUnits = units.map((u) => {
         if (u.uid === enemyUnit.uid) return { ...u, hp: 0 };
         if (u.uid === allyUnit.uid) return expAlly;
@@ -1037,7 +1046,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       });
       setCapturedOfficerIds((prev) => (prev.includes(eOff.id) ? prev : [...prev, eOff.id]));
       addPopup(enemyUnit.x, enemyUnit.y, '전장 투항!', '#8ef0ab', 1.25);
-      pushLog(`전장 회유 성공! ${eOff.name} 부대가 무기를 내려놓고 투항했습니다! (+55 EXP)`);
+      pushLog(`전장 회유 성공! ${eOff.name} 부대가 무기를 내려놓고 투항했습니다! (+${persuadeExp} EXP)`);
     } else {
       nextUnits = units.map((u) => (u.uid === allyUnit.uid ? { ...u, hasActed: true } : u));
       pushLog(`${eOff.name}이(가) 회유에 응하지 않았습니다.`);
