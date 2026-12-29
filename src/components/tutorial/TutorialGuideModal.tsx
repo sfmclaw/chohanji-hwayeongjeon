@@ -19,6 +19,7 @@ interface TutorialGuideModalProps {
   inBattle?: boolean;
   onStartCouncilTutorial?: () => void;
   onStartBattleTutorial?: () => void;
+  onStartSkirmish?: () => void;
   onClose: () => void;
 }
 
@@ -27,6 +28,7 @@ export const TutorialGuideModal: React.FC<TutorialGuideModalProps> = ({
   inBattle = false,
   onStartCouncilTutorial,
   onStartBattleTutorial,
+  onStartSkirmish,
   onClose,
 }) => {
   const [tab, setTab] = useState<GuideTabId>(initialTab);
@@ -94,9 +96,23 @@ export const TutorialGuideModal: React.FC<TutorialGuideModalProps> = ({
               <div className="guide-tip-box">
                 <HelpCircle size={15} />
                 <span>
-                  패배 불이익이 없는 <strong>[연무장 수련전]</strong>에서 언제든 경험치·군자금·전직인수를 안전하게 파밍할 수 있습니다!
+                  패배 불이익이 없는 <strong>[연무장 수련전]</strong>이나 <strong>[3합 실습 교습전]</strong>에서 언제든 경험치·군자금·조작감을 익힐 수 있습니다!
                 </span>
               </div>
+              {onStartSkirmish && (
+                <button
+                  id="btn-start-skirmish-guide"
+                  type="button"
+                  className="btn-koei btn-koei-jade"
+                  style={{ alignSelf: 'center' }}
+                  onClick={() => {
+                    onStartSkirmish();
+                    onClose();
+                  }}
+                >
+                  <Swords size={15} /> 3턴 실습형 미니 교습전 바로 체험하기
+                </button>
+              )}
             </div>
           )}
 
@@ -200,7 +216,20 @@ export const TutorialGuideModal: React.FC<TutorialGuideModalProps> = ({
                     <Play size={15} /> 2.5D 전장 튜토리얼 다시 시작 (5단계)
                   </button>
                 )}
-                {!onStartCouncilTutorial && !onStartBattleTutorial && (
+                {onStartSkirmish && !inBattle && (
+                  <button
+                    id="btn-start-skirmish-restart-tab"
+                    type="button"
+                    className="btn-koei btn-koei-jade"
+                    onClick={() => {
+                      onStartSkirmish();
+                      onClose();
+                    }}
+                  >
+                    <Swords size={15} /> 실습형 3합 미니 교습전 시작
+                  </button>
+                )}
+                {!onStartCouncilTutorial && !onStartBattleTutorial && !onStartSkirmish && (
                   <div className="guide-tip-box" style={{ justifyContent: 'center' }}>
                     <span>캠페인에 진입하면 상단 <strong>[? 병법서]</strong>에서 현재 화면의 실전 튜토리얼을 언제든 다시 시작할 수 있습니다!</span>
                   </div>
@@ -213,3 +242,5 @@ export const TutorialGuideModal: React.FC<TutorialGuideModalProps> = ({
     </div>
   );
 };
+
+export default TutorialGuideModal;

@@ -149,3 +149,5 @@ export const DebateModal: React.FC<DebateModalProps> = ({
     </div>
   );
 };
+
+export default DebateModal;

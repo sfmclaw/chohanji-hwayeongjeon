@@ -766,7 +766,85 @@ export const TRAINING_STAGE: TacticalStageDef = {
   ],
 };
 
+const SKIRMISH_GRID = parseGrid([
+  'MMFFPPPPMMCC',
+  'MFFPPGGPPPCC',
+  'FFPPPGCPPPFF',
+  'GPPPPPPPPPPG',
+  'GPPPPGGPPPPG',
+  'FFPPDPGPPFFF',
+  'PGGPGGGGPGGP',
+  'PPGPPPPPGGPP',
+  'CCPPGGGGPPPP',
+  'CCMMFFFFPPMM',
+]);
+
+/**
+ * 제-1장: 장량·범증의 3합 실습형 미니 교습전 (기동·보급 → 측/배후 → 단기접전·책략·오의 체험)
+ */
+export const TUTORIAL_SKIRMISH_STAGE: TacticalStageDef = {
+  chapter: -1,
+  isTraining: true,
+  isTutorialSkirmish: true,
+  maxDeploySlots: 2,
+  title: '입문 교습전: 장량·범증의 3합 실전 병법',
+  subtitle: '이동·보급, 측·배후 기습, 단기접전·책략·오의를 3턴 안에 체험하는 실습형 전장',
+  locationName: '본영 교습 협곡',
+  mapX: 46,
+  mapY: 54,
+  width: 12,
+  height: 10,
+  grid: SKIRMISH_GRID,
+  elevationGrid: deriveElevationGrid(SKIRMISH_GRID),
+  depotFood: 300,
+  chests: [
+    { id: 'skirmish_chest_1', x: 4, y: 5, gold: 180, consumableId: 'herb_pack', label: '교습 보급함' },
+  ],
+  maxTurns: 8,
+  victoryDesc: '수석 교관 장한 격파 또는 교관 부대 전원 제압',
+  defeatDesc: '아군 전멸 또는 8턴 초과',
+  feat: {
+    id: 'feat_skirmish',
+    title: '병법 삼합 통달',
+    description: '4턴 이내에 실전 3대 과제를 익히고 교관진을 제압',
+    maxTurns: 4,
+    rewardGold: 260,
+  },
+  chuAllies: [
+    { officerId: 'xiangyu', x: 3, y: 6 },
+    { officerId: 'fanzeng', x: 2, y: 7 },
+  ],
+  chuEnemies: [
+    { officerId: 'caocan', x: 5, y: 4 },
+    { officerId: 'zhanghan', x: 6, y: 2, boss: true },
+  ],
+  hanAllies: [
+    { officerId: 'hanxin', x: 3, y: 6 },
+    { officerId: 'zhangliang', x: 2, y: 7 },
+  ],
+  hanEnemies: [
+    { officerId: 'zhonglimo', x: 5, y: 4 },
+    { officerId: 'zhanghan', x: 6, y: 2, boss: true },
+  ],
+  diplomacyTargetId: 'zhonglimo',
+  introChu: [
+    { speakerId: 'fanzeng', text: '대왕, 오늘은 병참고(倉)와 보물상자(寶), 측·배후 기습과 단기접전을 손쉽게 익히는 3합 교습전입니다.' },
+    { speakerId: 'xiangyu', text: '좋다! 아군 투지가 이미 충만하니 오의와 단기접전을 마음껏 시험해 보자꾸나!' },
+  ],
+  introHan: [
+    { speakerId: 'zhangliang', text: '처음 전장에 오신 주공을 위해 ① 기동·보급 ② 측·배후 공격 ③ 책략·단기접전 3대 과제를 준비했습니다.' },
+    { speakerId: 'hanxin', text: '상단 과제 체크를 따라 한 수씩 움직이시면 금세 명장의 감각을 익히실 겁니다!' },
+  ],
+  outroChu: [
+    { speakerId: 'fanzeng', text: '훌륭합니다! 이제 본 전역에 나가셔도 패왕의 병법을 거침없이 펼치실 수 있습니다.' },
+  ],
+  outroHan: [
+    { speakerId: 'zhangliang', text: '완벽합니다! 첫 교습 정착 포상으로 군자금 300냥과 회복약초를 군막에 보내드립니다.' },
+  ],
+};
+
 export function getStageByChapter(chapter: number): TacticalStageDef {
+  if (chapter === -1) return TUTORIAL_SKIRMISH_STAGE;
   if (chapter === 0) return TRAINING_STAGE;
   return CAMPAIGN_STAGES.find((s) => s.chapter === chapter) ?? CAMPAIGN_STAGES[0];
 }

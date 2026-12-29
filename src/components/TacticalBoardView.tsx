@@ -9,6 +9,7 @@ import {
   HelpCircle,
   MessageSquareQuote,
   Package,
+  RotateCcw,
   SkipForward,
   Sparkles,
   Swords,
@@ -21,6 +22,17 @@ import { deriveElevationGrid, getStageByChapter } from '../data/campaigns';
 import { OFFICER_MAP } from '../data/officers';
 import { CONSUMABLE_DEFS, EQUIPMENT_MAP, getClassTierDef, getPromotedClassTitle } from '../data/progression';
 import { audioEngine } from '../engine/audioEngine';
+import {
+  clearBattleCheckpoint,
+  getInitialRewindCharges,
+  pushTurnSnapshot,
+  rewindToSnapshot,
+  saveBattleCheckpoint,
+  type BattleCheckpointData,
+  type BattleTurnSnapshot,
+} from '../engine/battleCheckpointEngine';
+import { computeGarrisonEffects } from '../engine/domesticEngine';
+import { triggerHaptic, type UserSettingsState } from '../engine/settingsEngine';
 import {
   ANGLE_LABEL,
   applyStratagem,
@@ -81,7 +93,10 @@ import { UltimateCutinOverlay } from './UltimateCutinOverlay';
 
 interface TacticalBoardViewProps {
   state: GameState;
-  stageChapter: number; // 0: 연무장 수련전, 1~6: 정규 전역
+  stageChapter: number; // -1: 입문 교습전, 0: 연무장 수련전, 1~6: 정규 전역
+  initialCheckpoint?: BattleCheckpointData | null;
+  userSettings?: UserSettingsState;
+  onClearCheckpoint?: () => void;
   onToggleFastCombat: () => void;
   onConsumeBattleItem: (id: ConsumableId) => void;
   onBattleEnd: (summary: BattleSummaryPayload) => void;
@@ -106,6 +121,9 @@ interface PendingClash {
 export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   state,
   stageChapter,
+  initialCheckpoint,
+  userSettings,
+  onClearCheckpoint,
   onToggleFastCombat,
   onConsumeBattleItem,
   onBattleEnd,
@@ -114,6 +132,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   onPhasePlaying,
 }) => {
   const stage = useMemo(() => getStageByChapter(stageChapter), [stageChapter]);
+  const garrisonEffects = useMemo(() => computeGarrisonEffects(state), [state]);
   const elevationGrid = useMemo(
     () => stage.elevationGrid ?? deriveElevationGrid(stage.grid),
     [stage],
@@ -121,7 +140,16 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   const introScript = state.faction === 'chu' ? stage.introChu : stage.introHan;
   const outroScript = state.faction === 'chu' ? stage.outroChu : stage.outroHan;
 
-  const [phase, setPhase] = useState<'intro' | 'playing' | 'outro' | 'defeat'>('intro');
+  const validCp =
+    initialCheckpoint &&
+    initialCheckpoint.stageChapter === stageChapter &&
+    initialCheckpoint.faction === state.faction
+      ? initialCheckpoint
+      : null;
+
+  const [phase, setPhase] = useState<'intro' | 'playing' | 'outro' | 'defeat'>(
+    validCp ? 'playing' : 'intro',
+  );
   const [introIdx, setIntroIdx] = useState(0);
   const [outroIdx, setOutroIdx] = useState(0);
   const onPhasePlayingRef = useRef(onPhasePlaying);
@@ -133,36 +161,95 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     }
   }, [phase]);
 
-  const [turn, setTurn] = useState(1);
-  const [grid, setGrid] = useState<TerrainType[][]>(() => stage.grid.map((r) => [...r]));
+  const [turn, setTurn] = useState(validCp ? validCp.current.turn : 1);
+  const [grid, setGrid] = useState<TerrainType[][]>(() =>
+    validCp ? validCp.current.grid.map((r) => [...r]) : stage.grid.map((r) => [...r]),
+  );
   const [units, setUnits] = useState<TacticalUnit[]>(() =>
-    initBattleUnits(
-      stage,
-      state.faction,
-      state.difficulty,
-      state.domestic.training,
-      state.equippedTreasures,
-      state.enemyMoralePenaltyNext,
-      state.officerProgress,
-      state.deployRoster,
-      { order: state.domestic.order, doctrine: state.warDoctrine },
-    ),
+    validCp
+      ? validCp.current.units.map((u) => ({ ...u, statuses: { ...u.statuses } }))
+      : initBattleUnits(
+          stage,
+          state.faction,
+          state.difficulty,
+          state.domestic.training,
+          state.equippedTreasures,
+          state.enemyMoralePenaltyNext,
+          state.officerProgress,
+          state.deployRoster,
+          {
+            order: state.domestic.order,
+            doctrine: state.warDoctrine,
+            garrisonMoraleDrain: garrisonEffects.enemyMoraleDrain,
+            codexStatBonus: state.codexStatBonus,
+            codexLeadChaBonus: state.codexLeadChaBonus,
+          },
+        ),
   );
 
   // 전장 행군 군량 · 전리품 · 생포 기록
-  const [battleFood, setBattleFood] = useState(state.domestic.food);
-  const [foodSpent, setFoodSpent] = useState(0);
-  const [foodLooted, setFoodLooted] = useState(0);
-  const [goldLooted, setGoldLooted] = useState(0);
-  const [lootedChestIds, setLootedChestIds] = useState<Set<string>>(() => new Set());
-  const [lootedDepotKeys, setLootedDepotKeys] = useState<Set<string>>(() => new Set());
-  const [lootedConsumables, setLootedConsumables] = useState<ConsumableId[]>([]);
-  const [lootedEquipmentIds, setLootedEquipmentIds] = useState<string[]>([]);
-  const [capturedOfficerIds, setCapturedOfficerIds] = useState<string[]>([]);
+  const [battleFood, setBattleFood] = useState(validCp ? validCp.current.battleFood : state.domestic.food);
+  const [foodSpent, setFoodSpent] = useState(validCp ? validCp.current.foodSpent : 0);
+  const [foodLooted, setFoodLooted] = useState(validCp ? validCp.current.foodLooted : 0);
+  const [goldLooted, setGoldLooted] = useState(validCp ? validCp.current.goldLooted : 0);
+  const [lootedChestIds, setLootedChestIds] = useState<Set<string>>(
+    () => new Set(validCp ? validCp.current.lootedChestIds : []),
+  );
+  const [lootedDepotKeys, setLootedDepotKeys] = useState<Set<string>>(
+    () => new Set(validCp ? validCp.current.lootedDepotKeys : []),
+  );
+  const [lootedConsumables, setLootedConsumables] = useState<ConsumableId[]>(
+    validCp ? [...validCp.current.lootedConsumables] : [],
+  );
+  const [lootedEquipmentIds, setLootedEquipmentIds] = useState<string[]>(
+    validCp ? [...validCp.current.lootedEquipmentIds] : [],
+  );
+  const [capturedOfficerIds, setCapturedOfficerIds] = useState<string[]>(
+    validCp ? [...validCp.current.capturedOfficerIds] : [],
+  );
 
-  const [logs, setLogs] = useState<string[]>([
-    `${stage.title} 개전! 아군 부대를 탭해 이동·측배후 기습·책략·인접 접전을 펼치세요.`,
-  ]);
+  const [logs, setLogs] = useState<string[]>(() =>
+    validCp
+      ? ['【체크포인트 복구】 진행 중이던 전장 상태로 복원했습니다.', ...validCp.current.logs].slice(0, 26)
+      : [`${stage.title} 개전! 아군 부대를 탭해 이동·측배후 기습·책략·인접 접전을 펼치세요.`],
+  );
+
+  // 시계 되감기 (Full-Turn Undo) 스냅샷 이력 & 남은 횟수
+  const [rewindsLeft, setRewindsLeft] = useState<number>(() =>
+    validCp ? validCp.rewindsLeft : getInitialRewindCharges(state.difficulty),
+  );
+  const [turnHistory, setTurnHistory] = useState<BattleTurnSnapshot[]>(() =>
+    validCp
+      ? validCp.history
+      : [
+          {
+            turn: 1,
+            units: units.map((u) => ({ ...u, statuses: { ...u.statuses } })),
+            grid: grid.map((r) => [...r]),
+            battleFood,
+            foodSpent,
+            foodLooted,
+            goldLooted,
+            lootedChestIds: Array.from(lootedChestIds),
+            lootedDepotKeys: Array.from(lootedDepotKeys),
+            lootedConsumables: [...lootedConsumables],
+            lootedEquipmentIds: [...lootedEquipmentIds],
+            capturedOfficerIds: [...capturedOfficerIds],
+            logs: [...logs],
+          },
+        ],
+  );
+
+  // 실습형 3합 교습전 3대 과제 진행 상태
+  const [skirmishTasks, setSkirmishTasks] = useState({
+    movedOrLooted: false,
+    flankAttacked: false,
+    specialUsed: false,
+  });
+
+  const hapticsOn = userSettings?.hapticsEnabled ?? true;
+  const showKbd = userSettings?.showKeyboardHints ?? true;
+
   const [selectedUid, setSelectedUid] = useState<string | null>(() =>
     units.find((u) => u.side === 'ally' && u.hp > 0)?.uid ?? null,
   );
@@ -278,9 +365,92 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       consumeTurnFood(battleFood, units, {
         agriculture: state.domestic.agriculture,
         doctrine: state.warDoctrine,
+        extraSavePct: garrisonEffects.extraFoodSavePct,
       }).consumed,
-    [battleFood, units, state.domestic.agriculture, state.warDoctrine],
+    [battleFood, units, state.domestic.agriculture, state.warDoctrine, garrisonEffects.extraFoodSavePct],
   );
+
+  // 전장 자동 체크포인트 저장 (브라우저 닫힘/새로고침 복구)
+  useEffect(() => {
+    if (phase !== 'playing' || stage.isTutorialSkirmish) return;
+    const snap: BattleTurnSnapshot = {
+      turn,
+      units,
+      grid,
+      battleFood,
+      foodSpent,
+      foodLooted,
+      goldLooted,
+      lootedChestIds: Array.from(lootedChestIds),
+      lootedDepotKeys: Array.from(lootedDepotKeys),
+      lootedConsumables,
+      lootedEquipmentIds,
+      capturedOfficerIds,
+      logs,
+    };
+    saveBattleCheckpoint({
+      stageChapter,
+      faction: state.faction,
+      rewindsLeft,
+      current: snap,
+      history: turnHistory,
+      savedAt: new Date().toLocaleTimeString('ko-KR'),
+    });
+  }, [
+    phase,
+    stage.isTutorialSkirmish,
+    stageChapter,
+    state.faction,
+    turn,
+    units,
+    grid,
+    battleFood,
+    foodSpent,
+    foodLooted,
+    goldLooted,
+    lootedChestIds,
+    lootedDepotKeys,
+    lootedConsumables,
+    lootedEquipmentIds,
+    capturedOfficerIds,
+    logs,
+    rewindsLeft,
+    turnHistory,
+  ]);
+
+  const handleRewindTurn = () => {
+    if (rewindsLeft <= 0) return;
+    const anyMovedOrActed = units.some((u) => u.side === 'ally' && u.hp > 0 && (u.hasMoved || u.hasActed));
+    const { target, remainingHistory } = rewindToSnapshot(turnHistory, turn, anyMovedOrActed);
+    if (!target) {
+      pushLog('되감기할 이전 턴 기록이 없습니다.');
+      return;
+    }
+    audioEngine.playSfx('click');
+    triggerHaptic([18, 28, 18], hapticsOn);
+    setTurn(target.turn);
+    setUnits(target.units);
+    setGrid(target.grid);
+    setBattleFood(target.battleFood);
+    setFoodSpent(target.foodSpent);
+    setFoodLooted(target.foodLooted);
+    setGoldLooted(target.goldLooted);
+    setLootedChestIds(new Set(target.lootedChestIds));
+    setLootedDepotKeys(new Set(target.lootedDepotKeys));
+    setLootedConsumables(target.lootedConsumables);
+    setLootedEquipmentIds(target.lootedEquipmentIds);
+    setCapturedOfficerIds(target.capturedOfficerIds);
+    setTurnHistory(remainingHistory);
+    setRewindsLeft((r) => Math.max(0, r - 1));
+    setUndoSnap(null);
+    setPreviewTargetUid(null);
+    setActiveDualInfo(null);
+    setActionMode('move');
+    setPhase('playing');
+    const firstAlive = target.units.find((u) => u.side === 'ally' && u.hp > 0);
+    if (firstAlive) setSelectedUid(firstAlive.uid);
+    setLogs([`【시계 되감기】 제 ${target.turn}턴 시작 시점으로 복구했습니다! (남은 횟수 ${Math.max(0, rewindsLeft - 1)}회)`, ...target.logs].slice(0, 26));
+  };
 
   const reachableKeys = useMemo(() => {
     if (!selectedUnit || selectedUnit.side !== 'ally' || selectedUnit.hasMoved || actionMode !== 'move') {
@@ -529,6 +699,9 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     if (chest) {
       setLootedChestIds((prev) => new Set(prev).add(chest.id));
       setGoldLooted((g) => g + chest.gold);
+      if (stage.isTutorialSkirmish) {
+        setSkirmishTasks((t) => ({ ...t, movedOrLooted: true }));
+      }
       let extra = '';
       if (chest.consumableId) {
         setLootedConsumables((prev) => [...prev, chest.consumableId!]);
@@ -541,6 +714,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
         extra += ` · ${eName}`;
       }
       audioEngine.playSfx('heal');
+      triggerHaptic(22, hapticsOn);
       addPopup(x, y, `寶 +${chest.gold}냥!`, '#ffe588', 1.1);
       pushLog(`【보물상자 개봉】 ${chest.label} 획득! 군자금 +${chest.gold}냥${extra}`);
     }
@@ -551,7 +725,11 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       setLootedDepotKeys((prev) => new Set(prev).add(key));
       setBattleFood((f) => f + foodGain);
       setFoodLooted((f) => f + foodGain);
+      if (stage.isTutorialSkirmish) {
+        setSkirmishTasks((t) => ({ ...t, movedOrLooted: true }));
+      }
       audioEngine.playSfx('drum');
+      triggerHaptic(20, hapticsOn);
       addPopup(x, y, `倉 군량 +${foodGain}석`, '#a4f0a8', 1.05);
       pushLog(`【병참고 점령】 현지 군량 +${foodGain}석 노획!`);
     }
@@ -576,6 +754,10 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     const projKind = atkOff.unitClass === 'archer' ? 'arrow' : 'slash';
     addProjectile(attacker.x, attacker.y, defender.x, defender.y, projKind);
     audioEngine.playSfx('sword');
+    triggerHaptic(res.isCritical || res.angle === 'back' ? [35, 30, 50] : 18, hapticsOn);
+    if (stage.isTutorialSkirmish && (res.angle === 'flank' || res.angle === 'back')) {
+      setSkirmishTasks((t) => ({ ...t, flankAttacked: true }));
+    }
     setPreviewTargetUid(null);
     setUndoSnap(null);
 
@@ -612,6 +794,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       addPopup(attacker.x, attacker.y - 0.35, `+${gainedExp} EXP`, '#9ae6ff', 0.85);
       if (leveledUp) {
         audioEngine.playSfx('heal');
+        triggerHaptic([20, 40, 20], hapticsOn);
         addPopup(attacker.x, attacker.y - 0.7, `LEVEL UP! Lv.${expAtk.level}`, '#ffe985', 1.25);
         pushLog(`★ ${atkOff.name} 레벨업! Lv.${expAtk.level} 달성 (최대 병력 +110명)`);
       }
@@ -678,6 +861,10 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
           activeStratagem === 'fire' ? 'fire' : activeStratagem === 'freeze' ? 'ice' : 'heal',
         );
         audioEngine.playSfx(activeStratagem === 'fire' ? 'fire' : 'heal');
+        triggerHaptic(22, hapticsOn);
+        if (stage.isTutorialSkirmish) {
+          setSkirmishTasks((t) => ({ ...t, specialUsed: true }));
+        }
         const stratExp = Math.round(stratRes.expGain * (state.warDoctrine === 'spoils_hunt' ? 1.2 : 1));
         const { updatedUnit: expCaster, leveledUp } = grantUnitExp(
           {
@@ -777,6 +964,9 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       );
       setUnits(nextUnits);
       setPreviewTargetUid(null);
+      if (stage.isTutorialSkirmish) {
+        setSkirmishTasks((t) => ({ ...t, movedOrLooted: true }));
+      }
       checkTileLoot(selectedUnit, x, y);
       pushLog(`${OFFICER_MAP[selectedUnit.officerId].name} 부대가 (${x},${y}) ${TERRAIN_META[grid[y][x]].name} 고도 ${elevationGrid[y][x]}로 이동.`);
       return;
@@ -914,7 +1104,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     pushLog(`${selectedOfficer.name} 부대가 ${ISO_DIRECTION_LABEL[dir]} 방향 방어 태세로 대기합니다.`);
   };
 
-  // 턴 종료 (행군 군량 차감 -> 적 증원 -> 기습 AI -> 턴 개시 효과)
+  // 턴 종료 (행군 군량 차감 -> 적 증원 -> 난이도별 기습 AI -> 턴 개시 효과 -> 스냅샷 기록)
   const handleEndTurn = () => {
     if (phase !== 'playing') return;
     audioEngine.playSfx('drum');
@@ -924,13 +1114,22 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     const foodRes = consumeTurnFood(battleFood, units, {
       agriculture: state.domestic.agriculture,
       doctrine: state.warDoctrine,
+      extraSavePct: garrisonEffects.extraFoodSavePct,
     });
     setBattleFood(foodRes.nextFood);
     setFoodSpent((s) => s + foodRes.consumed);
+    const nextFoodSpent = foodSpent + foodRes.consumed;
     pushLog(`행군 군량 -${foodRes.consumed}석 소모 (잔여 ${foodRes.nextFood.toLocaleString()}석).`);
 
     const aiStart = processTurnStartEffects(units, 'enemy', grid, false);
-    const aiRes = runEnemyTurnAll(aiStart.nextUnits, grid, state.equippedTreasures, state.bonds, elevationGrid);
+    const aiRes = runEnemyTurnAll(
+      aiStart.nextUnits,
+      grid,
+      state.equippedTreasures,
+      state.bonds,
+      elevationGrid,
+      state.difficulty,
+    );
     const nextTurn = turn + 1;
 
     let mergedUnits = aiRes.nextUnits;
@@ -942,15 +1141,36 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     }
 
     const allyStart = processTurnStartEffects(mergedUnits, 'ally', aiRes.nextGrid, foodRes.isStarving);
+    const nextLogs = [...allyStart.logs, ...aiRes.logs].slice(0, 6);
+    const mergedLogs = [...nextLogs, ...logs].slice(0, 26);
+
     setGrid(aiRes.nextGrid);
     setUnits(allyStart.nextUnits);
     setTurn(nextTurn);
+    setTurnHistory((prev) =>
+      pushTurnSnapshot(prev, {
+        turn: nextTurn,
+        units: allyStart.nextUnits,
+        grid: aiRes.nextGrid,
+        battleFood: foodRes.nextFood,
+        foodSpent: nextFoodSpent,
+        foodLooted,
+        goldLooted,
+        lootedChestIds: Array.from(lootedChestIds),
+        lootedDepotKeys: Array.from(lootedDepotKeys),
+        lootedConsumables,
+        lootedEquipmentIds,
+        capturedOfficerIds,
+        logs: mergedLogs,
+      }),
+    );
+
     const firstAliveAlly = allyStart.nextUnits.find((u) => u.side === 'ally' && u.hp > 0);
     if (firstAliveAlly) {
       setSelectedUid(firstAliveAlly.uid);
       setActionMode('move');
     }
-    [...allyStart.logs, ...aiRes.logs].slice(0, 6).forEach((l) => pushLog(l));
+    nextLogs.forEach((l) => pushLog(l));
     checkBattleState(allyStart.nextUnits, nextTurn);
   };
 
@@ -961,6 +1181,11 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     if (!caster) {
       setCutinData(null);
       return;
+    }
+
+    triggerHaptic([40, 30, 60], hapticsOn);
+    if (stage.isTutorialSkirmish) {
+      setSkirmishTasks((t) => ({ ...t, specialUsed: true }));
     }
 
     const expMult = state.warDoctrine === 'spoils_hunt' ? 1.2 : 1;
@@ -1022,11 +1247,15 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     setActiveDuel(null);
     if (!allyUnit || !enemyUnit) return;
 
+    if (stage.isTutorialSkirmish) {
+      setSkirmishTasks((t) => ({ ...t, specialUsed: true }));
+    }
     const eOff = OFFICER_MAP[enemyUnit.officerId];
     const isMonarch = enemyUnit.officerId === 'xiangyu' || enemyUnit.officerId === 'liubang';
 
     let nextUnits = units;
     if (res === 'ally') {
+      triggerHaptic([30, 30, 55], hapticsOn);
       const duelExp = Math.round(65 * (state.warDoctrine === 'spoils_hunt' ? 1.2 : 1));
       const { updatedUnit: expAlly } = grantUnitExp(
         { ...allyUnit, morale: Math.min(120, allyUnit.morale + 15), spirit: Math.min(100, allyUnit.spirit + 35), hasActed: true },
@@ -1063,9 +1292,13 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     setActiveDebate(null);
     if (!allyUnit || !enemyUnit) return;
 
+    if (stage.isTutorialSkirmish) {
+      setSkirmishTasks((t) => ({ ...t, specialUsed: true }));
+    }
     const eOff = OFFICER_MAP[enemyUnit.officerId];
     let nextUnits = units;
     if (res === 'ally') {
+      triggerHaptic([24, 30, 24], hapticsOn);
       const persuadeExp = Math.round(55 * (state.warDoctrine === 'spoils_hunt' ? 1.2 : 1));
       const { updatedUnit: expAlly } = grantUnitExp({ ...allyUnit, hasActed: true }, persuadeExp);
       nextUnits = units.map((u) => {
@@ -1086,11 +1319,14 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
 
   // 전장 결산 페이로드 생성
   const emitVictorySummary = () => {
+    clearBattleCheckpoint();
+    onClearCheckpoint?.();
     const featTurns = stage.feat.maxTurns ?? (stage.isTraining ? 6 : 8);
     const featAchieved = turn <= featTurns;
     onBattleEnd({
       victory: true,
       isTraining: Boolean(stage.isTraining),
+      isTutorialSkirmish: Boolean(stage.isTutorialSkirmish),
       turns: turn,
       featAchieved,
       foodSpent,
@@ -1109,6 +1345,101 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
         })),
     });
   };
+
+  // 데스크톱 전장 키보드 단축키 (1~6 명령, Space 순환, Z 이동 취소, R 되감기, T 위협, E 턴 종료, H/? 도움말)
+  const shortcutRef = useRef({
+    phase,
+    blocked: Boolean(pendingClash || cutinData || activeDuel || activeDebate),
+    selectedUnit,
+    selectedOfficer,
+    activeStratagem,
+    undoSnap,
+    units,
+    handleRewindTurn,
+    handleEndTurn,
+    onOpenGuide,
+  });
+  shortcutRef.current = {
+    phase,
+    blocked: Boolean(pendingClash || cutinData || activeDuel || activeDebate),
+    selectedUnit,
+    selectedOfficer,
+    activeStratagem,
+    undoSnap,
+    units,
+    handleRewindTurn,
+    handleEndTurn,
+    onOpenGuide,
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+        return;
+      }
+      const s = shortcutRef.current;
+      if (s.phase !== 'playing' || s.blocked) return;
+
+      const key = e.key;
+      const sel = s.selectedUnit;
+
+      if (key === '1' && sel && sel.side === 'ally' && !sel.hasMoved) {
+        setPreviewTargetUid(null);
+        setActionMode('move');
+      } else if (key === '2' && sel && sel.side === 'ally' && !sel.hasActed) {
+        setActionMode('attack');
+      } else if (key === '3' && sel && sel.side === 'ally' && !sel.hasActed) {
+        const cur = STRATAGEMS.find((st) => st.id === s.activeStratagem);
+        if (!cur || sel.mp < cur.mpCost) {
+          const firstAffordable = STRATAGEMS.find((st) => sel.mp >= st.mpCost);
+          if (firstAffordable) setActiveStratagem(firstAffordable.id);
+        }
+        setActionMode('stratagem');
+      } else if (key === '4' && sel && sel.side === 'ally' && !sel.hasActed && s.selectedOfficer?.ultimate && sel.spirit >= 100) {
+        setActionMode('ultimate');
+      } else if (key === '5' && sel && sel.side === 'ally' && !sel.hasActed) {
+        setActionMode('item');
+      } else if (key === '6' && sel && sel.side === 'ally') {
+        setActionMode('face');
+      } else if (key === ' ') {
+        const ready = s.units.filter((u) => u.side === 'ally' && u.hp > 0 && !u.hasActed);
+        if (ready.length === 0) return;
+        e.preventDefault();
+        const curIdx = ready.findIndex((u) => u.uid === sel?.uid);
+        const next = ready[(curIdx + 1) % ready.length];
+        audioEngine.playSfx('click');
+        setSelectedUid(next.uid);
+        setPreviewTargetUid(null);
+        setActiveDualInfo(null);
+        setActionMode(!next.hasMoved ? 'move' : 'attack');
+      } else if (key === 'z' || key === 'Z') {
+        const snap = s.undoSnap;
+        if (snap && sel && snap.uid === sel.uid) {
+          setUnits((prev) =>
+            prev.map((u) =>
+              u.uid === snap.uid
+                ? { ...u, x: snap.x, y: snap.y, isoFacing: snap.isoFacing, hasMoved: false }
+                : u,
+            ),
+          );
+          setUndoSnap(null);
+          setActionMode('move');
+        }
+      } else if (key === 'r' || key === 'R') {
+        s.handleRewindTurn();
+      } else if (key === 't' || key === 'T') {
+        setShowThreat((v) => !v);
+      } else if (key === 'e' || key === 'E') {
+        s.handleEndTurn();
+      } else if (key === 'h' || key === 'H' || key === '?') {
+        s.onOpenGuide?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // 개전 / 종전 스크립트 씬
   if (phase === 'intro' || phase === 'outro') {
@@ -1165,11 +1496,31 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
         <div className="koei-frame" style={{ padding: 28, textAlign: 'center', maxWidth: 460 }}>
           <h2 style={{ fontFamily: 'var(--font-serif)', color: '#ff8a75', margin: '0 0 8px' }}>전선 붕괴 · 재정비 필요</h2>
           <p style={{ color: '#cfc0a6', lineHeight: 1.6 }}>
-            전투에 패배하거나 제한 턴을 초과했습니다. 군막 본영으로 물러나 병력 충원과 장비 단조 후 재도전하십시오.
+            전투에 패배하거나 제한 턴을 초과했습니다. 시계 되감기로 직전 턴에 재도전하거나 군막 본영으로 물러나 재정비하십시오.
           </p>
-          <button type="button" className="btn-koei btn-koei-primary" onClick={onRetreatToCouncil}>
-            군막 본영으로 후퇴
-          </button>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+            {rewindsLeft > 0 && turnHistory.length > 0 && (
+              <button
+                id="btn-defeat-rewind"
+                type="button"
+                className="btn-koei btn-koei-jade"
+                onClick={handleRewindTurn}
+              >
+                <RotateCcw size={14} /> 시계 되감기로 직전 턴 복구 ({rewindsLeft})
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-koei btn-koei-primary"
+              onClick={() => {
+                clearBattleCheckpoint();
+                onClearCheckpoint?.();
+                onRetreatToCouncil();
+              }}
+            >
+              군막 본영으로 후퇴
+            </button>
+          </div>
         </div>
       </main>
     );
@@ -1288,10 +1639,28 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
                 <HelpCircle size={13} /> 도움말
               </button>
             )}
+            <button
+              id="btn-rewind-turn"
+              type="button"
+              className="btn-koei btn-koei-sm"
+              disabled={rewindsLeft <= 0 || turnHistory.length === 0}
+              onClick={handleRewindTurn}
+              title="현재 턴 또는 직전 턴 시작 시점으로 전장을 되감습니다 (단축키 R)"
+            >
+              <RotateCcw size={13} /> 되감기 ({rewindsLeft})
+            </button>
             <button id="btn-end-turn" type="button" className="btn-koei btn-koei-sm btn-koei-primary" onClick={handleEndTurn}>
               <SkipForward size={13} /> 턴 종료
             </button>
-            <button type="button" className="btn-koei btn-koei-sm" onClick={onRetreatToCouncil}>
+            <button
+              type="button"
+              className="btn-koei btn-koei-sm"
+              onClick={() => {
+                clearBattleCheckpoint();
+                onClearCheckpoint?.();
+                onRetreatToCouncil();
+              }}
+            >
               <Flag size={13} /> 후퇴
             </button>
           </div>
@@ -1328,6 +1697,22 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
               );
             })}
         </div>
+
+        {/* 실습형 3합 교습전 3대 과제 체크리스트 HUD */}
+        {stage.isTutorialSkirmish && (
+          <div id="skirmish-drill-hud" className="skirmish-drill-hud" aria-label="3합 입문 교습전 과제">
+            <span className="skirmish-drill-title">교습전 과제:</span>
+            <span className={`skirmish-task-chip ${skirmishTasks.movedOrLooted ? 'done' : ''}`}>
+              {skirmishTasks.movedOrLooted ? '✓' : '○'} ① 기동·보급점령
+            </span>
+            <span className={`skirmish-task-chip ${skirmishTasks.flankAttacked ? 'done' : ''}`}>
+              {skirmishTasks.flankAttacked ? '✓' : '○'} ② 측·배후 기습(1.2×+)
+            </span>
+            <span className={`skirmish-task-chip ${skirmishTasks.specialUsed ? 'done' : ''}`}>
+              {skirmishTasks.specialUsed ? '✓' : '○'} ③ 단기접전·책략·오의
+            </span>
+          </div>
+        )}
 
         {/* 실시간 상황별 1줄 전술 코치 바 */}
         <div className="battle-context-hint" role="status" aria-live="polite">
@@ -1436,7 +1821,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
                         setActionMode('move');
                       }}
                     >
-                      이동
+                      이동{showKbd && <kbd className="kbd-inline">1</kbd>}
                     </button>
                     <button
                       id="btn-mode-attack"
@@ -1445,7 +1830,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
                       disabled={selectedUnit.hasActed}
                       onClick={() => setActionMode('attack')}
                     >
-                      <Crosshair size={13} /> 공격
+                      <Crosshair size={13} /> 공격{showKbd && <kbd className="kbd-inline">2</kbd>}
                     </button>
                     <button
                       type="button"
@@ -1460,7 +1845,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
                         setActionMode('stratagem');
                       }}
                     >
-                      <Flame size={13} /> 책략
+                      <Flame size={13} /> 책략{showKbd && <kbd className="kbd-inline">3</kbd>}
                     </button>
                     <button
                       type="button"
@@ -1468,7 +1853,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
                       disabled={selectedUnit.hasActed || !selectedOfficer.ultimate || selectedUnit.spirit < 100}
                       onClick={() => setActionMode('ultimate')}
                     >
-                      <Sparkles size={13} /> 오의
+                      <Sparkles size={13} /> 오의{showKbd && <kbd className="kbd-inline">4</kbd>}
                     </button>
                     <button
                       type="button"
@@ -1476,14 +1861,14 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
                       disabled={selectedUnit.hasActed}
                       onClick={() => setActionMode('item')}
                     >
-                      <Package size={13} /> 군수품
+                      <Package size={13} /> 군수품{showKbd && <kbd className="kbd-inline">5</kbd>}
                     </button>
                     <button
                       type="button"
                       className={`btn-koei btn-koei-sm ${actionMode === 'face' ? 'btn-koei-primary' : ''}`}
                       onClick={() => setActionMode('face')}
                     >
-                      <Compass size={13} /> 방향·대기
+                      <Compass size={13} /> 방향·대기{showKbd && <kbd className="kbd-inline">6</kbd>}
                     </button>
                     {undoSnap && undoSnap.uid === selectedUnit.uid && (
                       <button
@@ -1681,3 +2066,5 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     </main>
   );
 };
+
+export default TacticalBoardView;

@@ -230,3 +230,5 @@ export const InteractiveTutorialOverlay: React.FC<InteractiveTutorialOverlayProp
     </div>
   );
 };
+
+export default InteractiveTutorialOverlay;

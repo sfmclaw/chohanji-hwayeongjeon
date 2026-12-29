@@ -31,6 +31,7 @@ import { TREASURE_MAP } from '../../data/treasures';
 import {
   BOND_LEVEL_LABELS,
   computeDomesticBonuses,
+  computeGarrisonEffects,
   createDefaultOfficerProgress,
   getBondAssistRate,
   getDiscountedPrice,
@@ -93,6 +94,8 @@ export const BlacksmithTab: React.FC<BlacksmithTabProps> = ({
   const armItem = prog.equipment.armor ? EQUIPMENT_MAP[prog.equipment.armor] : undefined;
   const trId = state.equippedTreasures[adjutant.id];
   const bonuses = computeDomesticBonuses(state.domestic);
+  const garrisonExtraDiscount = computeGarrisonEffects(state).extraShopDiscountPct;
+  const totalShopDiscountPct = Math.min(20, bonuses.shopDiscountPct + garrisonExtraDiscount);
   const currentEquippedInShopSlot = prog.equipment[shopSlot] ? EQUIPMENT_MAP[prog.equipment[shopSlot]!] : undefined;
   const totalStockCount = Object.values(state.equipmentStock).reduce((s, n) => s + n, 0);
 
@@ -106,14 +109,14 @@ export const BlacksmithTab: React.FC<BlacksmithTabProps> = ({
               <Anvil size={15} /> {adjutant.name} 장비 담금질 (최대 +{MAX_FORGE_LEVEL})
             </strong>
             <div className="forge-sub">
-              {bonuses.shopDiscountPct > 0
-                ? `상업 ${state.domestic.commerce} 달성! 전 품목 -${bonuses.shopDiscountPct}% 할인 적용중`
-                : '상업 70 이상 달성 시 대장간·군수고 5% 할인 (90 이상 10% 할인)'}
+              {totalShopDiscountPct > 0
+                ? `상업 ${state.domestic.commerce}${garrisonExtraDiscount > 0 ? ` + 경조부 ${garrisonExtraDiscount}%` : ''} 달성! 전 품목 -${totalShopDiscountPct}% 할인 적용중`
+                : '상업 70 이상 달성 시 대장간·군수고 5% 할인 (90 이상 10% · 경조부 파견 시 추가 5%)'}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-            {bonuses.shopDiscountPct > 0 && (
-              <span className="discount-seal-pill">-{bonuses.shopDiscountPct}% 할인</span>
+            {totalShopDiscountPct > 0 && (
+              <span className="discount-seal-pill">-{totalShopDiscountPct}% 할인</span>
             )}
             <button
               id="btn-auto-equip-best"
@@ -213,7 +216,7 @@ export const BlacksmithTab: React.FC<BlacksmithTabProps> = ({
           const stock = state.equipmentStock[item.id] ?? 0;
           const equippedHere = prog.equipment[item.slot] === item.id;
           const tier = getItemTier(item.price);
-          const finalPrice = getDiscountedPrice(item.price, state.domestic.commerce);
+          const finalPrice = getDiscountedPrice(item.price, state.domestic.commerce, garrisonExtraDiscount);
           const powerDelta = Math.round(computePowerScore(item) - computePowerScore(currentEquippedInShopSlot));
           return (
             <div key={item.id} className={`equipment-card tier-${tier.key} ${equippedHere ? 'is-equipped-card' : ''}`}>
@@ -277,7 +280,7 @@ export const BlacksmithTab: React.FC<BlacksmithTabProps> = ({
       <h4 className="camp-sub-heading">군수 소모품 상점 (전장 휴대 가방 · 전직인수)</h4>
       <div className="consumable-grid">
         {CONSUMABLE_DEFS.map((c) => {
-          const finalPrice = getDiscountedPrice(c.price, state.domestic.commerce);
+          const finalPrice = getDiscountedPrice(c.price, state.domestic.commerce, garrisonExtraDiscount);
           return (
             <div key={c.id} className="equipment-card consumable-card">
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 4 }}>

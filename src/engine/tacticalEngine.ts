@@ -155,11 +155,23 @@ export function initBattleUnits(
   enemyMoralePenalty = 0,
   officerProgressMap?: Record<string, OfficerProgress>,
   customDeployRoster?: string[],
-  battleMods?: { order?: number; doctrine?: WarDoctrineId },
+  battleMods?: {
+    order?: number;
+    doctrine?: WarDoctrineId;
+    garrisonMoraleDrain?: number;
+    codexStatBonus?: number;
+    codexLeadChaBonus?: number;
+  },
 ): TacticalUnit[] {
   const defaultAllySpawns = faction === 'chu' ? stage.chuAllies : stage.hanAllies;
   const enemySpawns = faction === 'chu' ? stage.chuEnemies : stage.hanEnemies;
-  const enemyTroopMult = difficulty === 'story' ? 0.85 : difficulty === 'koei' ? 1.0 : 1.18;
+  const enemyTroopMult = stage.isTutorialSkirmish
+    ? 1.0
+    : difficulty === 'story'
+      ? 0.85
+      : difficulty === 'koei'
+        ? 1.0
+        : 1.18;
   const orderVal = battleMods?.order;
   const orderMoraleBonus = orderVal !== undefined ? Math.max(0, Math.round((orderVal - 55) * 0.32)) : 0;
   const orderSpiritBonus = orderVal !== undefined ? (orderVal >= 85 ? 10 : orderVal >= 70 ? 5 : 0) : 0;
@@ -167,24 +179,32 @@ export function initBattleUnits(
   const doctrineAllyMorale = doctrine === 'hearts_and_minds' ? 10 : 0;
   const doctrineAllySpirit = doctrine === 'vanguard_rush' ? 20 : 0;
   const doctrineEnemyMoralePenalty = doctrine === 'hearts_and_minds' ? 8 : 0;
+  const garrisonMoraleDrain = battleMods?.garrisonMoraleDrain ?? 0;
 
   const units: TacticalUnit[] = [];
 
   const allyList =
-    customDeployRoster && customDeployRoster.length > 0
+    stage.isTutorialSkirmish
       ? defaultAllySpawns
-          .map((slot, i) => ({ officerId: customDeployRoster[i], x: slot.x, y: slot.y }))
-          .filter((item): item is { officerId: string; x: number; y: number } => Boolean(item.officerId))
-      : defaultAllySpawns;
+      : customDeployRoster && customDeployRoster.length > 0
+        ? defaultAllySpawns
+            .map((slot, i) => ({ officerId: customDeployRoster[i], x: slot.x, y: slot.y }))
+            .filter((item): item is { officerId: string; x: number; y: number } => Boolean(item.officerId))
+        : defaultAllySpawns;
 
   allyList.forEach((sp, i) => {
     const off = OFFICER_MAP[sp.officerId];
     if (!off) return;
     const prog = officerProgressMap?.[sp.officerId] ?? createDefaultOfficerProgress(sp.officerId, training);
-    const stats = getEffectiveStats(sp.officerId, equippedTreasures, officerProgressMap);
+    const stats = getEffectiveStats(sp.officerId, equippedTreasures, officerProgressMap, {
+      allStat: battleMods?.codexStatBonus,
+      ldrCha: battleMods?.codexLeadChaBonus,
+    });
     const tierDef = getClassTierDef(off.unitClass, prog.classTier);
     const maxTroops = Math.max(2500, prog.maxTroops);
-    const startTroops = Math.max(500, Math.min(maxTroops, prog.troops > 0 ? prog.troops : maxTroops));
+    const startTroops = stage.isTutorialSkirmish
+      ? maxTroops
+      : Math.max(500, Math.min(maxTroops, prog.troops > 0 ? prog.troops : maxTroops));
     const maxMp = Math.max(40, Math.round(stats.int * 0.9) + tierDef.mpBonus);
 
     units.push({
@@ -198,7 +218,7 @@ export function initBattleUnits(
       mp: maxMp,
       maxMp,
       morale: Math.min(120, 98 + Math.round(stats.cha * 0.12) + orderMoraleBonus + doctrineAllyMorale),
-      spirit: Math.min(100, 35 + orderSpiritBonus + doctrineAllySpirit),
+      spirit: stage.isTutorialSkirmish ? 100 : Math.min(100, 35 + orderSpiritBonus + doctrineAllySpirit),
       hasMoved: false,
       hasActed: false,
       statuses: {},
@@ -219,7 +239,11 @@ export function initBattleUnits(
     if (!off) return;
     const stats = off.stats;
     const bossBonus = sp.boss ? 1600 : 0;
-    const maxTroops = Math.round((baseEnemyTroops + stats.ldr * 8 + bossBonus) * enemyTroopMult);
+    const maxTroops = stage.isTutorialSkirmish
+      ? sp.boss
+        ? 2100
+        : 1650
+      : Math.round((baseEnemyTroops + stats.ldr * 8 + bossBonus) * enemyTroopMult);
     const maxMp = Math.max(36, Math.round(stats.int * 0.85));
 
     units.push({
@@ -232,17 +256,21 @@ export function initBattleUnits(
       maxHp: maxTroops,
       mp: maxMp,
       maxMp,
-      morale: Math.max(55, 92 - enemyMoralePenalty - doctrineEnemyMoralePenalty + (difficulty === 'hegemon' ? 12 : 0)),
+      morale: Math.max(
+        45,
+        92 - enemyMoralePenalty - doctrineEnemyMoralePenalty - garrisonMoraleDrain + (difficulty === 'hegemon' ? 12 : 0),
+      ),
       spirit: 25,
       hasMoved: false,
       hasActed: false,
       statuses: {},
       facing: 'left',
-      isoFacing: 'SW',
+      // 교습전 선봉 교관은 NE를 보게 배치해 배후 기습 체험 유도
+      isoFacing: stage.isTutorialSkirmish && !sp.boss ? 'NE' : 'SW',
       level: sp.boss ? enemyLevel + 2 : enemyLevel,
       exp: 0,
-      classTier: stage.chapter >= 5 ? 3 : stage.chapter >= 3 ? 2 : 1,
-      rankId: stage.chapter >= 5 ? 'sifang' : stage.chapter >= 3 ? 'zahao' : 'sima',
+      classTier: stage.isTutorialSkirmish ? 1 : stage.chapter >= 5 ? 3 : stage.chapter >= 3 ? 2 : 1,
+      rankId: stage.isTutorialSkirmish ? 'sima' : stage.chapter >= 5 ? 'sifang' : stage.chapter >= 3 ? 'zahao' : 'sima',
       boss: sp.boss,
     });
   });
@@ -856,7 +884,7 @@ export function executeDualBondSkill(
 export function consumeTurnFood(
   currentFood: number,
   units: TacticalUnit[],
-  options?: { agriculture?: number; doctrine?: WarDoctrineId },
+  options?: { agriculture?: number; doctrine?: WarDoctrineId; extraSavePct?: number },
 ): { nextFood: number; consumed: number; isStarving: boolean } {
   const baseConsumed = units
     .filter((u) => u.side === 'ally' && u.hp > 0)
@@ -865,8 +893,9 @@ export function consumeTurnFood(
     options?.agriculture !== undefined
       ? Math.min(20, Math.max(0, Math.floor((options.agriculture - 50) * 0.4)))
       : 0;
+  const totalSavePct = Math.min(30, agriSavePct + (options?.extraSavePct ?? 0));
   const doctrineMult = options?.doctrine === 'supply_guard' ? 0.75 : 1;
-  const consumed = Math.max(10, Math.round(baseConsumed * ((100 - agriSavePct) / 100) * doctrineMult));
+  const consumed = Math.max(10, Math.round(baseConsumed * ((100 - totalSavePct) / 100) * doctrineMult));
   const nextFood = Math.max(0, currentFood - consumed);
   return { nextFood, consumed, isStarving: nextFood <= 0 };
 }
@@ -956,8 +985,75 @@ export function processTurnStartEffects(
   return { nextUnits, logs };
 }
 
+export interface AiTacticalProfile {
+  backBonus: number;
+  flankBonus: number;
+  killBonus: number;
+  elevWeight: number;
+  matchupWeight: number;
+  allowFreezeHeal: boolean;
+  fireMpThreshold: number;
+  smartFacing: boolean;
+}
+
+export function getAiTacticalProfile(difficulty: DifficultyId): AiTacticalProfile {
+  if (difficulty === 'story') {
+    return {
+      backBonus: 0,
+      flankBonus: 0,
+      killBonus: 20,
+      elevWeight: 4,
+      matchupWeight: 10,
+      allowFreezeHeal: false,
+      fireMpThreshold: 26,
+      smartFacing: false,
+    };
+  }
+  if (difficulty === 'hegemon') {
+    return {
+      backBonus: 75,
+      flankBonus: 44,
+      killBonus: 150,
+      elevWeight: 14,
+      matchupWeight: 45,
+      allowFreezeHeal: true,
+      fireMpThreshold: 14,
+      smartFacing: true,
+    };
+  }
+  return {
+    backBonus: 35,
+    flankBonus: 22,
+    killBonus: 70,
+    elevWeight: 8,
+    matchupWeight: 25,
+    allowFreezeHeal: true,
+    fireMpThreshold: 16,
+    smartFacing: false,
+  };
+}
+
+export function chooseBestDefensiveFacing(
+  unit: { x: number; y: number; isoFacing: IsoDirection },
+  opponents: Array<{ x: number; y: number; hp: number }>,
+): IsoDirection {
+  const alive = opponents.filter((o) => o.hp > 0);
+  if (alive.length === 0) return unit.isoFacing;
+  const closest = alive.reduce(
+    (best, o) => {
+      const d = manhattan(unit.x, unit.y, o.x, o.y);
+      return d < best.d ? { d, o } : best;
+    },
+    { d: 999, o: alive[0] },
+  );
+  return vectorToIsoDirection(closest.o.x - unit.x, closest.o.y - unit.y);
+}
+
 /**
- * 제병협동 적 AI 1턴 실행 (측면·배후 기습 우회 지향 + 회전 방향 반영)
+ * 제병협동 난이도별 적 AI 1턴 실행
+ * - story: 정면 위주 완화된 AI
+ * - koei: 측·배후·집중포화·치유·빙계 균형 AI
+ * - hegemon: 배후 기습·킬각 우선·병과상성·방어 시선 정렬 최상위 AI
  */
 export function runEnemyTurnAll(
   units: TacticalUnit[],
@@ -965,7 +1061,9 @@ export function runEnemyTurnAll(
   equippedTreasures: Record<string, string>,
   bonds: Record<string, BondState>,
   elevationGrid?: number[][],
+  difficulty: DifficultyId = 'koei',
 ): { nextUnits: TacticalUnit[]; nextGrid: TerrainType[][]; logs: string[] } {
+  const profile = getAiTacticalProfile(difficulty);
   let currUnits = units.map((u) => ({ ...u, statuses: { ...u.statuses } }));
   let currGrid = grid.map((r) => [...r]);
   const logs: string[] = [];
@@ -986,33 +1084,43 @@ export function runEnemyTurnAll(
     const aliveAllies = currUnits.filter((u) => u.side === 'ally' && u.hp > 0);
     if (aliveAllies.length === 0) break;
 
-    const reachable = getReachableTiles(actor, currUnits, currGrid);
     const actorOff = OFFICER_MAP[actor.officerId];
     const range = getUnitEffectiveRange(actor);
+    const reachable = getReachableTiles(actor, currUnits, currGrid);
 
-    // 최적 이동 타일 선택: 사거리 진입 + 측면/배후 기습 각도 + 고지대 + 취약 아군 표적
+    // 최적 이동 타일 선택: 사거리 내 모든 아군 후보에 대해 킬각·배후·측면·병과 상성·고지대 채점
     let bestTile = { x: actor.x, y: actor.y };
     let bestScore = -9999;
 
     for (const tile of reachable) {
-      const closest = aliveAllies.reduce(
-        (best, a) => {
-          const d = manhattan(tile.x, tile.y, a.x, a.y);
-          return d < best.d ? { d, u: a } : best;
-        },
-        { d: 999, u: aliveAllies[0] },
-      );
+      const elevBonus = (elevationGrid?.[tile.y]?.[tile.x] ?? 0) * profile.elevWeight;
+      const terrainDef = TERRAIN_META[currGrid[tile.y][tile.x]].defBonus * 0.4;
+      const inRangeAllies = aliveAllies.filter((a) => manhattan(tile.x, tile.y, a.x, a.y) <= range);
 
-      const inRange = closest.d <= range;
-      const angle = getAttackAngleRelation(tile.x, tile.y, closest.u.x, closest.u.y, closest.u.isoFacing);
-      const flankBonus = inRange ? (angle === 'back' ? 35 : angle === 'flank' ? 22 : 0) : 0;
-      const elevBonus = (elevationGrid?.[tile.y]?.[tile.x] ?? 0) * 8;
-      const terrainDef = TERRAIN_META[currGrid[tile.y][tile.x]].defBonus;
-      const hpPriority = (1 - closest.u.hp / closest.u.maxHp) * 30;
-      const score = (inRange ? 100 : -closest.d * 10) + flankBonus + elevBonus + terrainDef * 0.4 + hpPriority;
-      if (score > bestScore) {
-        bestScore = score;
-        bestTile = tile;
+      if (inRangeAllies.length === 0) {
+        const minDist = aliveAllies.reduce((min, a) => Math.min(min, manhattan(tile.x, tile.y, a.x, a.y)), 999);
+        const approachScore = -minDist * 10 + elevBonus + terrainDef;
+        if (approachScore > bestScore) {
+          bestScore = approachScore;
+          bestTile = tile;
+        }
+        continue;
+      }
+
+      for (const target of inRangeAllies) {
+        const angle = getAttackAngleRelation(tile.x, tile.y, target.x, target.y, target.isoFacing);
+        const angleBonus = angle === 'back' ? profile.backBonus : angle === 'flank' ? profile.flankBonus : 0;
+        const tOff = OFFICER_MAP[target.officerId];
+        const matchupMult = getClassMatchupMult(actorOff.unitClass, tOff.unitClass);
+        const matchupBonus = (matchupMult - 1) * profile.matchupWeight * 2;
+        const hpRatio = target.hp / Math.max(1, target.maxHp);
+        const hpPriority = (1 - hpRatio) * (difficulty === 'hegemon' ? 45 : 28);
+        const killEst = hpRatio <= 0.38 ? profile.killBonus : 0;
+        const score = 100 + angleBonus + matchupBonus + elevBonus + terrainDef + hpPriority + killEst;
+        if (score > bestScore) {
+          bestScore = score;
+          bestTile = tile;
+        }
       }
     }
 
@@ -1024,41 +1132,118 @@ export function runEnemyTurnAll(
     currUnits[idx] = { ...actor, x: bestTile.x, y: bestTile.y, hasMoved: true, isoFacing: moveDir };
     const movedActor = currUnits[idx];
 
-    const targets = getAttackableTargets(movedActor, currUnits);
-    if (targets.length > 0) {
-      targets.sort((a, b) => a.hp - b.hp);
-      const target = targets[0];
-      const tIdx = currUnits.findIndex((u) => u.uid === target.uid);
-      const aimDir = vectorToIsoDirection(target.x - movedActor.x, target.y - movedActor.y);
-      const aimedActor = { ...movedActor, isoFacing: aimDir };
-
-      if (
-        (actorOff.unitClass === 'strategist' || actorOff.unitClass === 'pyromancer') &&
-        aimedActor.mp >= 14
-      ) {
-        const res = applyStratagem(aimedActor, target, 'fire', currGrid, equippedTreasures);
-        currUnits[tIdx] = res.updatedTarget;
+    // 1) 치유 AI (koei/hegemon: 악사·현술사가 빈사 아군 지원)
+    let didAct = false;
+    if (
+      profile.allowFreezeHeal &&
+      (actorOff.unitClass === 'minstrel' || actorOff.unitClass === 'mystic') &&
+      movedActor.mp >= 16
+    ) {
+      const injuredAlly = currUnits.find(
+        (u) =>
+          u.side === 'enemy' &&
+          u.hp > 0 &&
+          u.hp / Math.max(1, u.maxHp) <= 0.55 &&
+          manhattan(movedActor.x, movedActor.y, u.x, u.y) <= 3,
+      );
+      if (injuredAlly) {
+        const res = applyStratagem(movedActor, injuredAlly, 'heal', currGrid, equippedTreasures);
+        const iIdx = currUnits.findIndex((u) => u.uid === injuredAlly.uid);
+        currUnits[iIdx] = res.updatedTarget;
         currUnits[idx] = {
-          ...aimedActor,
-          mp: aimedActor.mp - res.mpCost,
+          ...movedActor,
+          mp: movedActor.mp - res.mpCost,
           hasActed: true,
-          spirit: Math.min(100, aimedActor.spirit + 20),
+          spirit: Math.min(100, movedActor.spirit + 18),
         };
-        currGrid = res.nextGrid;
         logs.push(res.log);
-      } else {
-        const res = resolveBasicAttack(aimedActor, target, currUnits, currGrid, equippedTreasures, bonds, Math.random, {
-          elevationGrid,
-        });
-        currUnits[tIdx] = { ...target, hp: Math.max(0, target.hp - res.damage) };
-        currUnits[idx] = {
-          ...aimedActor,
-          hp: Math.max(0, aimedActor.hp - res.counterDamage),
-          hasActed: true,
-          spirit: Math.min(100, aimedActor.spirit + 20),
-        };
-        logs.push(res.summary);
+        didAct = true;
       }
+    }
+
+    // 2) 공격 · 빙계 · 화계 AI
+    if (!didAct) {
+      const targets = getAttackableTargets(movedActor, currUnits);
+      const freezeCandidate =
+        profile.allowFreezeHeal &&
+        (actorOff.unitClass === 'mystic' || actorOff.unitClass === 'strategist') &&
+        movedActor.mp >= 16
+          ? currUnits.find(
+              (u) =>
+                u.side === 'ally' &&
+                u.hp > 0 &&
+                !u.statuses.frozen &&
+                manhattan(movedActor.x, movedActor.y, u.x, u.y) <= 3,
+            )
+          : undefined;
+
+      if (targets.length > 0) {
+        // 난이도별 표적 선정 점수(배후/킬각/상성 우선)
+        const scoredTargets = targets
+          .map((t) => {
+            const ang = getAttackAngleRelation(movedActor.x, movedActor.y, t.x, t.y, t.isoFacing);
+            const angB = ang === 'back' ? profile.backBonus : ang === 'flank' ? profile.flankBonus : 0;
+            const matchB = (getClassMatchupMult(actorOff.unitClass, OFFICER_MAP[t.officerId].unitClass) - 1) * profile.matchupWeight * 2;
+            const hpPct = t.hp / Math.max(1, t.maxHp);
+            return { t, s: angB + matchB + (1 - hpPct) * 60 + (hpPct <= 0.35 ? profile.killBonus : 0) };
+          })
+          .sort((a, b) => b.s - a.s);
+        const target = scoredTargets[0].t;
+        const tIdx = currUnits.findIndex((u) => u.uid === target.uid);
+        const aimDir = vectorToIsoDirection(target.x - movedActor.x, target.y - movedActor.y);
+        const aimedActor = { ...movedActor, isoFacing: aimDir };
+
+        if (
+          (actorOff.unitClass === 'strategist' || actorOff.unitClass === 'pyromancer') &&
+          aimedActor.mp >= profile.fireMpThreshold
+        ) {
+          const stratId =
+            profile.allowFreezeHeal && actorOff.unitClass === 'strategist' && !target.statuses.frozen && aimedActor.mp >= 16
+              ? 'freeze'
+              : 'fire';
+          const res = applyStratagem(aimedActor, target, stratId, currGrid, equippedTreasures);
+          currUnits[tIdx] = res.updatedTarget;
+          currUnits[idx] = {
+            ...aimedActor,
+            mp: aimedActor.mp - res.mpCost,
+            hasActed: true,
+            spirit: Math.min(100, aimedActor.spirit + 20),
+          };
+          currGrid = res.nextGrid;
+          logs.push(res.log);
+        } else {
+          const res = resolveBasicAttack(aimedActor, target, currUnits, currGrid, equippedTreasures, bonds, Math.random, {
+            elevationGrid,
+          });
+          currUnits[tIdx] = { ...target, hp: Math.max(0, target.hp - res.damage) };
+          currUnits[idx] = {
+            ...aimedActor,
+            hp: Math.max(0, aimedActor.hp - res.counterDamage),
+            hasActed: true,
+            spirit: Math.min(100, aimedActor.spirit + 20),
+          };
+          logs.push(res.summary);
+        }
+      } else if (freezeCandidate) {
+        const res = applyStratagem(movedActor, freezeCandidate, 'freeze', currGrid, equippedTreasures);
+        const fIdx = currUnits.findIndex((u) => u.uid === freezeCandidate.uid);
+        currUnits[fIdx] = res.updatedTarget;
+        currUnits[idx] = {
+          ...movedActor,
+          mp: movedActor.mp - res.mpCost,
+          hasActed: true,
+          spirit: Math.min(100, movedActor.spirit + 18),
+        };
+        logs.push(res.log);
+      }
+    }
+
+    // 3) 패왕 난이도 방어 시선 정렬 (배후 노출 최소화)
+    if (profile.smartFacing && currUnits[idx].hp > 0) {
+      currUnits[idx] = {
+        ...currUnits[idx],
+        isoFacing: chooseBestDefensiveFacing(currUnits[idx], aliveAllies),
+      };
     }
   }
 

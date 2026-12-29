@@ -99,3 +99,5 @@ export const BondDialogueModal: React.FC<BondDialogueModalProps> = ({
     </div>
   );
 };
+
+export default BondDialogueModal;

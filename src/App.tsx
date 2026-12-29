@@ -1,10 +1,17 @@
-import React, { useEffect, useState } from 'react';
-import { BookOpen, HelpCircle, Home, Save, Volume2, VolumeX } from 'lucide-react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { BookOpen, HelpCircle, Home, Save, Settings, Volume2, VolumeX } from 'lucide-react';
 import { getStageByChapter } from './data/campaigns';
 import { OFFICER_MAP } from './data/officers';
 import { audioEngine } from './engine/audioEngine';
 import {
+  clearBattleCheckpoint,
+  loadBattleCheckpoint,
+  type BattleCheckpointData,
+} from './engine/battleCheckpointEngine';
+import {
   addBondPoints,
+  assignGarrisonCommander,
+  autoAssignGarrisons,
   autoEquipBestStock,
   autoExecuteDomesticTurn,
   autoOptimizeDeployRoster,
@@ -12,12 +19,15 @@ import {
   buyConsumable,
   buyEquipment,
   computeDomesticBonuses,
+  computeGarrisonEffects,
   computeMaxTroops,
+  createDefaultOfficerProgress,
   createInitialGameState,
   equipBlacksmithItem,
   equipTreasure,
   executeDomesticCommand,
   forgeOfficerEquipment,
+  grantOfficerProgressExp,
   promoteOfficerClass,
   promoteOfficerRank,
   reorderDeployOfficer,
@@ -29,7 +39,23 @@ import {
   toggleDeployOfficer,
   type DomesticCommandId,
 } from './engine/domesticEngine';
-import { hasAnySave, saveGame } from './engine/saveEngine';
+import {
+  applyNewGamePlusToState,
+  computeCodexCompletionBonuses,
+  loadMetaProgression,
+  recordCampaignClear,
+  saveMetaProgression,
+  syncMetaFromGameState,
+  type MetaProgressionState,
+} from './engine/metaEngine';
+import { hasAnySave, listSaves, loadGame, saveGame } from './engine/saveEngine';
+import {
+  applySettingsToDomAndAudio,
+  loadUserSettings,
+  resetUserSettings,
+  saveUserSettings,
+  type UserSettingsState,
+} from './engine/settingsEngine';
 import {
   BATTLE_TUTORIAL_STEPS,
   COUNCIL_TUTORIAL_STEPS,
@@ -46,17 +72,21 @@ import type {
   GameState,
   PlayableFactionId,
 } from './types/game';
-import { BondDialogueModal } from './components/BondDialogueModal';
-import { CouncilView } from './components/CouncilView';
-import { DebateModal } from './components/DebateModal';
-import { EndingGalleryModal } from './components/EndingGalleryModal';
-import { OfficerCodexModal } from './components/OfficerCodexModal';
-import { PrisonerModal } from './components/PrisonerModal';
-import { SaveSlotModal } from './components/SaveSlotModal';
-import { TacticalBoardView } from './components/TacticalBoardView';
 import { TitleScreen } from './components/TitleScreen';
-import { InteractiveTutorialOverlay } from './components/tutorial/InteractiveTutorialOverlay';
-import { TutorialGuideModal, type GuideTabId } from './components/tutorial/TutorialGuideModal';
+import type { GuideTabId } from './components/tutorial/TutorialGuideModal';
+
+// v2.4.0 코드 스플리팅: 초기 타이틀 번들 경량화를 위해 주요 화면·모달 지연 로딩
+const BondDialogueModal = lazy(() => import('./components/BondDialogueModal'));
+const CouncilView = lazy(() => import('./components/CouncilView'));
+const DebateModal = lazy(() => import('./components/DebateModal'));
+const EndingGalleryModal = lazy(() => import('./components/EndingGalleryModal'));
+const OfficerCodexModal = lazy(() => import('./components/OfficerCodexModal'));
+const PrisonerModal = lazy(() => import('./components/PrisonerModal'));
+const SaveSlotModal = lazy(() => import('./components/SaveSlotModal'));
+const SettingsModal = lazy(() => import('./components/SettingsModal'));
+const TacticalBoardView = lazy(() => import('./components/TacticalBoardView'));
+const InteractiveTutorialOverlay = lazy(() => import('./components/tutorial/InteractiveTutorialOverlay'));
+const TutorialGuideModal = lazy(() => import('./components/tutorial/TutorialGuideModal'));
 
 export const App: React.FC = () => {
   const [selectedFaction, setSelectedFaction] = useState<PlayableFactionId>('han');
@@ -67,18 +97,30 @@ export const App: React.FC = () => {
   const [codexOpen, setCodexOpen] = useState(false);
   const [codexInitialId, setCodexInitialId] = useState<string>('yuji');
   const [saveOpen, setSaveOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [bondOfficerId, setBondOfficerId] = useState<string | null>(null);
   const [diploDebateOpen, setDiploDebateOpen] = useState(false);
   const [prisonerOfficerId, setPrisonerOfficerId] = useState<string | null>(null);
   const [prisonerDebateId, setPrisonerDebateId] = useState<string | null>(null);
-  const [muted, setMuted] = useState(false);
   const [saveExists, setSaveExists] = useState(() => hasAnySave());
+
+  // v2.4.0 환경설정 · 메타 영구 progression · 체크포인트 복구
+  const [userSettings, setUserSettings] = useState<UserSettingsState>(() => loadUserSettings());
+  const [meta, setMeta] = useState<MetaProgressionState>(() => loadMetaProgression());
+  const [ngPlusEnabled, setNgPlusEnabled] = useState(() => loadMetaProgression().clearCount > 0);
+  const [savedCheckpoint, setSavedCheckpoint] = useState<BattleCheckpointData | null>(() => loadBattleCheckpoint());
+  const [activeCheckpointToLoad, setActiveCheckpointToLoad] = useState<BattleCheckpointData | null>(null);
 
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideInitialTab, setGuideInitialTab] = useState<GuideTabId>('flow');
   const [tutorialMode, setTutorialMode] = useState<null | 'council' | 'battle'>(null);
   const [tutorialStep, setTutorialStep] = useState(0);
   const [tutorialProgress, setTutorialProgress] = useState<TutorialProgressState>(() => loadTutorialState());
+
+  // 설정 변경 즉시 DOM 글자 크기 및 오디오 볼륨 반영
+  useEffect(() => {
+    applySettingsToDomAndAudio(userSettings);
+  }, [userSettings]);
 
   useEffect(() => {
     if (!gameState) {
@@ -98,10 +140,31 @@ export const App: React.FC = () => {
     }
   }, [gameState?.phase, tutorialProgress.councilDone, tutorialMode]);
 
+  const updateSettings = (next: UserSettingsState) => {
+    const saved = saveUserSettings(next);
+    setUserSettings(saved);
+  };
+
+  const handleResetSettings = () => {
+    const defaults = resetUserSettings();
+    setUserSettings(defaults);
+  };
+
   const commitState = (next: GameState) => {
     saveGame('auto', next);
     setSaveExists(true);
     setGameState(next);
+    setMeta((prev) =>
+      next.phase === 'ending'
+        ? recordCampaignClear(prev, next)
+        : syncMetaFromGameState(prev, next),
+    );
+  };
+
+  const returnToTitle = () => {
+    setSavedCheckpoint(loadBattleCheckpoint());
+    setActiveCheckpointToLoad(null);
+    setGameState(null);
   };
 
   const openGuide = (tab: GuideTabId = 'flow') => {
@@ -115,15 +178,68 @@ export const App: React.FC = () => {
     setTutorialProgress(markTutorialDone(kind));
   };
 
-  const startNewCampaign = () => {
+  const startNewCampaign = (factionOverride?: PlayableFactionId, forceNgPlus?: boolean) => {
     audioEngine.playSfx('drum');
-    const init = createInitialGameState(selectedFaction, selectedDifficulty);
+    clearBattleCheckpoint();
+    setSavedCheckpoint(null);
+    setActiveCheckpointToLoad(null);
+
+    const fac = factionOverride ?? selectedFaction;
+    if (factionOverride) setSelectedFaction(fac);
+
+    let init = createInitialGameState(fac, selectedDifficulty);
+    const bonuses = computeCodexCompletionBonuses(meta, init.recruitedIds);
+    init = {
+      ...init,
+      fastCombat: userSettings.defaultFastCombat,
+      codexStatBonus: bonuses.allStatBonus,
+      codexLeadChaBonus: bonuses.ldrChaBonus,
+    };
+
+    const useNg = forceNgPlus ?? (ngPlusEnabled && meta.clearCount > 0);
+    if (useNg) {
+      init = applyNewGamePlusToState(init, meta);
+    }
+
     setActiveStageChapter(1);
     commitState(init);
     if (!tutorialProgress.councilDone) {
       setTutorialMode('council');
       setTutorialStep(0);
     }
+  };
+
+  const startSkirmish = () => {
+    audioEngine.playSfx('drum');
+    setGuideOpen(false);
+    setActiveCheckpointToLoad(null);
+    if (tutorialMode) setTutorialMode(null);
+
+    if (gameState) {
+      setActiveStageChapter(-1);
+      setGameState({ ...gameState, phase: 'battle' });
+      return;
+    }
+    const base = loadGame('auto') ?? createInitialGameState(selectedFaction, selectedDifficulty);
+    setActiveStageChapter(-1);
+    setGameState({ ...base, phase: 'battle', fastCombat: userSettings.defaultFastCombat });
+  };
+
+  const handleResumeCheckpoint = () => {
+    const cp = loadBattleCheckpoint() ?? savedCheckpoint;
+    if (!cp) return;
+    audioEngine.playSfx('drum');
+    const candidate =
+      (gameState && gameState.faction === cp.faction ? gameState : null) ??
+      (loadGame('auto')?.faction === cp.faction ? loadGame('auto') : null) ??
+      listSaves().find((s) => s.faction === cp.faction)?.state ?? {
+        ...createInitialGameState(cp.faction, selectedDifficulty),
+        chapter: Math.max(1, cp.stageChapter),
+      };
+    setSaveOpen(false);
+    setActiveCheckpointToLoad(cp);
+    setActiveStageChapter(cp.stageChapter);
+    setGameState({ ...candidate, phase: 'battle' });
   };
 
   const handleRunDomestic = (cmd: DomesticCommandId, officerId: string) => {
@@ -223,6 +339,52 @@ export const App: React.FC = () => {
 
   const handleBattleEnd = (summary: BattleSummaryPayload) => {
     if (!gameState || !summary.victory) return;
+    clearBattleCheckpoint();
+    setSavedCheckpoint(null);
+    setActiveCheckpointToLoad(null);
+
+    // 실습형 3합 교습전 결산 분기
+    if (summary.isTutorialSkirmish) {
+      const firstClear = !meta.skirmishDrillCleared;
+      const nextMeta = saveMetaProgression({ ...meta, skirmishDrillCleared: true });
+      setMeta(nextMeta);
+
+      const bonusGold = (firstClear ? 300 : 80) + summary.goldLooted;
+      const nextConsumables = { ...gameState.consumables };
+      for (const cid of summary.lootedConsumables) {
+        nextConsumables[cid] = (nextConsumables[cid] ?? 0) + 1;
+      }
+      if (firstClear) {
+        nextConsumables.herb_pack = (nextConsumables.herb_pack ?? 0) + 1;
+      }
+      const nextEquipStock = { ...gameState.equipmentStock };
+      for (const eid of summary.lootedEquipmentIds) {
+        nextEquipStock[eid] = (nextEquipStock[eid] ?? 0) + 1;
+      }
+      const drillMsg = firstClear
+        ? `입문 교습전 완수! 초회 포상 군자금 +${bonusGold}냥 · 회복약초 +1개를 지급받았습니다.`
+        : `입문 교습전 재수련 완료! (+${bonusGold}냥)`;
+      commitState({
+        ...gameState,
+        phase: 'council',
+        consumables: nextConsumables,
+        equipmentStock: nextEquipStock,
+        domestic: {
+          ...gameState.domestic,
+          gold: gameState.domestic.gold + bonusGold,
+        },
+        lastCouncilReport: {
+          speakerId: gameState.faction === 'chu' ? 'fanzeng' : 'zhangliang',
+          title: '3합 입문 교습전 완수',
+          detail: drillMsg,
+          isGreatSuccess: firstClear,
+          timestamp: Date.now(),
+        },
+        tacticalLog: [drillMsg, ...gameState.tacticalLog].slice(0, 16),
+      });
+      return;
+    }
+
     const stage = getStageByChapter(summary.isTraining ? 0 : gameState.chapter);
     const featTurns = stage.feat.maxTurns ?? (summary.isTraining ? 6 : 8);
     const grade: 'S' | 'A' | 'B' = summary.turns <= featTurns ? 'S' : summary.turns <= featTurns + 3 ? 'A' : 'B';
@@ -257,6 +419,20 @@ export const App: React.FC = () => {
       nextEquipStock[eid] = (nextEquipStock[eid] ?? 0) + 1;
     }
 
+    // 정규 전역 후방 방면군 도독부 보상 (세수·군량·의용병·소모품·태수 +65 EXP & 인연 +6)
+    const garrisonEffects = !summary.isTraining ? computeGarrisonEffects(gameState) : null;
+    let nextBonds = gameState.bonds;
+    if (garrisonEffects) {
+      for (const cid of garrisonEffects.bonusConsumables) {
+        nextConsumables[cid] = (nextConsumables[cid] ?? 0) + 1;
+      }
+      for (const oid of garrisonEffects.assignedOfficerIds) {
+        const prev = nextProgress[oid] ?? createDefaultOfficerProgress(oid, gameState.domestic.training);
+        nextProgress[oid] = grantOfficerProgressExp(prev, oid, 65, gameState.domestic.training);
+        nextBonds = addBondPoints(nextBonds, oid, 6);
+      }
+    }
+
     // 생포 포로 심문옥 등록
     const nextCaptives: CaptiveRecord[] = [...gameState.captives];
     for (const capId of summary.capturedOfficerIds) {
@@ -282,9 +458,9 @@ export const App: React.FC = () => {
     const spoilsMult = gameState.warDoctrine === 'spoils_hunt' ? 1.25 : 1;
     const baseBattleGold = (summary.featAchieved ? stage.feat.rewardGold : summary.isTraining ? 180 : 260) + summary.goldLooted;
     const rewardGold = Math.round(baseBattleGold * spoilsMult);
-    const taxGold = summary.isTraining ? Math.round(domesticBonus.chapterTaxGold * 0.4) : domesticBonus.chapterTaxGold;
-    const harvestFood = summary.isTraining ? Math.round(domesticBonus.chapterHarvestFood * 0.4) : domesticBonus.chapterHarvestFood;
-    const volunteerTroops = summary.isTraining ? Math.round(domesticBonus.chapterVolunteerTroops * 0.4) : domesticBonus.chapterVolunteerTroops;
+    const taxGold = (summary.isTraining ? Math.round(domesticBonus.chapterTaxGold * 0.4) : domesticBonus.chapterTaxGold) + (garrisonEffects?.extraTaxGold ?? 0);
+    const harvestFood = (summary.isTraining ? Math.round(domesticBonus.chapterHarvestFood * 0.4) : domesticBonus.chapterHarvestFood) + (garrisonEffects?.extraHarvestFood ?? 0);
+    const volunteerTroops = (summary.isTraining ? Math.round(domesticBonus.chapterVolunteerTroops * 0.4) : domesticBonus.chapterVolunteerTroops) + (garrisonEffects?.extraVolunteerTroops ?? 0);
     const lootedFoodBonus = Math.round(summary.foodLooted * spoilsMult);
     const nextFood = Math.max(
       0,
@@ -297,10 +473,14 @@ export const App: React.FC = () => {
     const isFinal = !summary.isTraining && gameState.chapter >= 6;
     const nextChapter = summary.isTraining ? gameState.chapter : isFinal ? 6 : gameState.chapter + 1;
 
+    const garMsg =
+      garrisonEffects && garrisonEffects.assignedOfficerIds.length > 0
+        ? ` (방면군 태수 ${garrisonEffects.assignedOfficerIds.length}인 +65 EXP)`
+        : '';
     const capMsg = summary.capturedOfficerIds.length > 0
       ? ` 포로 ${summary.capturedOfficerIds.length}명을 심문옥에 압송했습니다!`
       : '';
-    const victorySummary = `${stage.title} 승전! (${grade}등급 · ${summary.turns}턴 · 전리금 +${rewardGold}냥 · 세수 +${taxGold}냥 · 군량 노획 +${lootedFoodBonus}석 · 수확 +${harvestFood}석 · 의용병 +${volunteerTroops.toLocaleString()}명)${capMsg}`;
+    const victorySummary = `${stage.title} 승전! (${grade}등급 · ${summary.turns}턴 · 전리금 +${rewardGold}냥 · 세수 +${taxGold}냥 · 군량 노획 +${lootedFoodBonus}석 · 수확 +${harvestFood}석 · 의용병 +${volunteerTroops.toLocaleString()}명)${garMsg}${capMsg}`;
 
     commitState({
       ...gameState,
@@ -311,6 +491,7 @@ export const App: React.FC = () => {
       clearedChapters: cleared,
       enemyMoralePenaltyNext: summary.isTraining ? gameState.enemyMoralePenaltyNext : 0,
       officerProgress: nextProgress,
+      bonds: nextBonds,
       consumables: nextConsumables,
       equipmentStock: nextEquipStock,
       captives: nextCaptives,
@@ -352,19 +533,26 @@ export const App: React.FC = () => {
           selectedFaction={selectedFaction}
           selectedDifficulty={selectedDifficulty}
           hasSave={saveExists}
+          hasBattleCheckpoint={Boolean(savedCheckpoint)}
+          meta={meta}
+          ngPlusEnabled={ngPlusEnabled}
+          onToggleNgPlus={() => setNgPlusEnabled((v) => !v)}
           onSelectFaction={setSelectedFaction}
           onSelectDifficulty={setSelectedDifficulty}
-          onStartNew={startNewCampaign}
+          onStartNew={() => startNewCampaign()}
+          onStartSkirmish={startSkirmish}
+          onResumeCheckpoint={handleResumeCheckpoint}
           onOpenContinue={() => setSaveOpen(true)}
           onOpenCodex={() => openCodex(selectedFaction === 'chu' ? 'yuji' : 'lvzhi')}
           onOpenGuide={() => openGuide('flow')}
+          onOpenSettings={() => setSettingsOpen(true)}
         />
       ) : (
         <>
           <header className="top-bar">
             <div className="top-bar-brand">
               <span className="seal-stamp">{gameState.faction === 'chu' ? '楚' : '漢'}</span>
-              <span>초한지 화영전 v2.3</span>
+              <span>초한지 화영전 v2.4</span>
               <span style={{ fontSize: '0.78rem', color: '#c2b296', fontWeight: 400 }}>
                 {gameState.chapter}/6장 · {activeStage?.locationName}
               </span>
@@ -390,226 +578,270 @@ export const App: React.FC = () => {
                 <Save size={14} /> 기록첩
               </button>
               <button
+                id="btn-topbar-settings"
                 type="button"
                 className="btn-koei btn-koei-sm"
-                onClick={() => setMuted(audioEngine.toggleMute())}
+                onClick={() => setSettingsOpen(true)}
+              >
+                <Settings size={14} /> 설정
+              </button>
+              <button
+                type="button"
+                className="btn-koei btn-koei-sm"
+                onClick={() => updateSettings({ ...userSettings, muted: !userSettings.muted })}
                 aria-label="배경음 토글"
               >
-                {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+                {userSettings.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
               </button>
-              <button type="button" className="btn-koei btn-koei-sm" onClick={() => setGameState(null)}>
+              <button type="button" className="btn-koei btn-koei-sm" onClick={returnToTitle}>
                 <Home size={14} /> 타이틀
               </button>
             </div>
           </header>
 
-          {gameState.phase === 'council' && (
-            <CouncilView
-              state={gameState}
-              activeTutorialTab={
-                tutorialMode === 'council' ? COUNCIL_TUTORIAL_STEPS[tutorialStep]?.requiredCampTab : undefined
-              }
-              onRunDomestic={handleRunDomestic}
-              onAutoDomestic={handleAutoDomestic}
-              onOpenBond={(oid) => setBondOfficerId(oid)}
-              onOpenDiplomacy={() => setDiploDebateOpen(true)}
-              onOpenCodex={openCodex}
-              onStartBattle={(chapterOverride) => {
-                if (tutorialMode === 'council') closeTutorial('council');
-                const targetCh = chapterOverride !== undefined ? chapterOverride : gameState.chapter;
-                setActiveStageChapter(targetCh);
-                setGameState({ ...gameState, phase: 'battle' });
-              }}
-              onToggleDeploy={(oid) => {
-                const maxSlots = getStageByChapter(gameState.chapter).maxDeploySlots ?? 7;
-                commitState(toggleDeployOfficer(gameState, oid, maxSlots).nextState);
-              }}
-              onReplenishOfficer={(oid) => commitState(replenishOfficerTroops(gameState, oid).nextState)}
-              onReplenishAll={() => commitState(replenishAllDeployedTroops(gameState).nextState)}
-              onBuyEquipment={(itemId) => commitState(buyEquipment(gameState, itemId).nextState)}
-              onBuyAndEquip={(oid, itemId) => commitState(buyAndEquipBlacksmithItem(gameState, oid, itemId).nextState)}
-              onEquipBlacksmith={(oid, itemId) => commitState(equipBlacksmithItem(gameState, oid, itemId).nextState)}
-              onAutoEquipBest={handleAutoEquipBest}
-              onForgeEquipment={(oid, slot) => commitState(forgeOfficerEquipment(gameState, oid, slot).nextState)}
-              onBuyConsumable={(cid) => commitState(buyConsumable(gameState, cid, 1).nextState)}
-              onEquipTreasure={(oid, tid) => commitState(equipTreasure(gameState, oid, tid))}
-              onPromoteRank={(oid) => commitState(promoteOfficerRank(gameState, oid).nextState)}
-              onPromoteClass={(oid) => commitState(promoteOfficerClass(gameState, oid).nextState)}
-              onSwearDual={(dualId) => commitState(swearDualBond(gameState, dualId).nextState)}
-              onOpenPrisoner={(oid) => setPrisonerOfficerId(oid)}
-              onReorderDeploy={(oid, dir) => commitState(reorderDeployOfficer(gameState, oid, dir).nextState)}
-              onAutoDeploy={() => {
-                const maxSlots = getStageByChapter(gameState.chapter).maxDeploySlots ?? 7;
-                commitState(autoOptimizeDeployRoster(gameState, maxSlots).nextState);
-              }}
-              onSelectDoctrine={(doctrineId) => commitState(setWarDoctrine(gameState, doctrineId).nextState)}
-            />
-          )}
-
-          {gameState.phase === 'battle' && (
-            <TacticalBoardView
-              state={gameState}
-              stageChapter={activeStageChapter}
-              onToggleFastCombat={() => commitState({ ...gameState, fastCombat: !gameState.fastCombat })}
-              onConsumeBattleItem={(cid: ConsumableId) =>
-                commitState({
-                  ...gameState,
-                  consumables: {
-                    ...gameState.consumables,
-                    [cid]: Math.max(0, (gameState.consumables[cid] ?? 0) - 1),
-                  },
-                })
-              }
-              onBattleEnd={(summary) => {
-                if (tutorialMode === 'battle') closeTutorial('battle');
-                handleBattleEnd(summary);
-              }}
-              onRetreatToCouncil={() => {
-                if (tutorialMode === 'battle') closeTutorial('battle');
-                setGameState({ ...gameState, phase: 'council' });
-              }}
-              onOpenGuide={() => openGuide('battle')}
-              onPhasePlaying={() => {
-                if (!tutorialProgress.battleDone && tutorialMode === null) {
-                  setTutorialMode('battle');
-                  setTutorialStep(0);
+          <Suspense fallback={<div className="koei-lazy-loader">군막 두루마리 펼치는 중…</div>}>
+            {gameState.phase === 'council' && (
+              <CouncilView
+                state={gameState}
+                activeTutorialTab={
+                  tutorialMode === 'council' ? COUNCIL_TUTORIAL_STEPS[tutorialStep]?.requiredCampTab : undefined
                 }
-              }}
-            />
-          )}
+                onRunDomestic={handleRunDomestic}
+                onAutoDomestic={handleAutoDomestic}
+                onOpenBond={(oid) => setBondOfficerId(oid)}
+                onOpenDiplomacy={() => setDiploDebateOpen(true)}
+                onOpenCodex={openCodex}
+                onStartBattle={(chapterOverride) => {
+                  if (tutorialMode === 'council') closeTutorial('council');
+                  setActiveCheckpointToLoad(null);
+                  const targetCh = chapterOverride !== undefined ? chapterOverride : gameState.chapter;
+                  setActiveStageChapter(targetCh);
+                  setGameState({ ...gameState, phase: 'battle' });
+                }}
+                onToggleDeploy={(oid) => {
+                  const maxSlots = getStageByChapter(gameState.chapter).maxDeploySlots ?? 7;
+                  commitState(toggleDeployOfficer(gameState, oid, maxSlots).nextState);
+                }}
+                onReplenishOfficer={(oid) => commitState(replenishOfficerTroops(gameState, oid).nextState)}
+                onReplenishAll={() => commitState(replenishAllDeployedTroops(gameState).nextState)}
+                onBuyEquipment={(itemId) => commitState(buyEquipment(gameState, itemId).nextState)}
+                onBuyAndEquip={(oid, itemId) => commitState(buyAndEquipBlacksmithItem(gameState, oid, itemId).nextState)}
+                onEquipBlacksmith={(oid, itemId) => commitState(equipBlacksmithItem(gameState, oid, itemId).nextState)}
+                onAutoEquipBest={handleAutoEquipBest}
+                onForgeEquipment={(oid, slot) => commitState(forgeOfficerEquipment(gameState, oid, slot).nextState)}
+                onBuyConsumable={(cid) => commitState(buyConsumable(gameState, cid, 1).nextState)}
+                onEquipTreasure={(oid, tid) => commitState(equipTreasure(gameState, oid, tid))}
+                onPromoteRank={(oid) => commitState(promoteOfficerRank(gameState, oid).nextState)}
+                onPromoteClass={(oid) => commitState(promoteOfficerClass(gameState, oid).nextState)}
+                onSwearDual={(dualId) => commitState(swearDualBond(gameState, dualId).nextState)}
+                onOpenPrisoner={(oid) => setPrisonerOfficerId(oid)}
+                onReorderDeploy={(oid, dir) => commitState(reorderDeployOfficer(gameState, oid, dir).nextState)}
+                onAutoDeploy={() => {
+                  const maxSlots = getStageByChapter(gameState.chapter).maxDeploySlots ?? 7;
+                  commitState(autoOptimizeDeployRoster(gameState, maxSlots).nextState);
+                }}
+                onSelectDoctrine={(doctrineId) => commitState(setWarDoctrine(gameState, doctrineId).nextState)}
+                onAssignGarrison={(gid, oid) => commitState(assignGarrisonCommander(gameState, gid, oid).nextState)}
+                onAutoAssignGarrison={() => commitState(autoAssignGarrisons(gameState).nextState)}
+              />
+            )}
 
-          {gameState.phase === 'ending' && (
-            <EndingGalleryModal state={gameState} onRestart={() => setGameState(null)} />
-          )}
+            {gameState.phase === 'battle' && (
+              <TacticalBoardView
+                state={gameState}
+                stageChapter={activeStageChapter}
+                initialCheckpoint={activeCheckpointToLoad}
+                userSettings={userSettings}
+                onClearCheckpoint={() => {
+                  setActiveCheckpointToLoad(null);
+                  setSavedCheckpoint(null);
+                }}
+                onToggleFastCombat={() => commitState({ ...gameState, fastCombat: !gameState.fastCombat })}
+                onConsumeBattleItem={(cid: ConsumableId) =>
+                  commitState({
+                    ...gameState,
+                    consumables: {
+                      ...gameState.consumables,
+                      [cid]: Math.max(0, (gameState.consumables[cid] ?? 0) - 1),
+                    },
+                  })
+                }
+                onBattleEnd={(summary) => {
+                  if (tutorialMode === 'battle') closeTutorial('battle');
+                  handleBattleEnd(summary);
+                }}
+                onRetreatToCouncil={() => {
+                  if (tutorialMode === 'battle') closeTutorial('battle');
+                  setActiveCheckpointToLoad(null);
+                  setSavedCheckpoint(null);
+                  setGameState({ ...gameState, phase: 'council' });
+                }}
+                onOpenGuide={() => openGuide('battle')}
+                onPhasePlaying={() => {
+                  if (activeStageChapter !== -1 && !tutorialProgress.battleDone && tutorialMode === null) {
+                    setTutorialMode('battle');
+                    setTutorialStep(0);
+                  }
+                }}
+              />
+            )}
+
+            {gameState.phase === 'ending' && (
+              <EndingGalleryModal
+                state={gameState}
+                meta={meta}
+                onStartNgPlus={(nextFaction) => startNewCampaign(nextFaction, true)}
+                onRestart={returnToTitle}
+              />
+            )}
+          </Suspense>
         </>
       )}
 
-      {codexOpen && (
-        <OfficerCodexModal
-          initialOfficerId={codexInitialId}
-          equippedTreasures={gameState?.equippedTreasures}
-          officerProgress={gameState?.officerProgress}
-          onClose={() => setCodexOpen(false)}
-        />
-      )}
+      <Suspense fallback={null}>
+        {codexOpen && (
+          <OfficerCodexModal
+            initialOfficerId={codexInitialId}
+            equippedTreasures={gameState?.equippedTreasures}
+            officerProgress={gameState?.officerProgress}
+            meta={meta}
+            recruitedIds={gameState?.recruitedIds}
+            onClose={() => setCodexOpen(false)}
+          />
+        )}
 
-      {saveOpen && (
-        <SaveSlotModal
-          currentState={gameState ?? undefined}
-          onLoad={(loaded) => {
-            setGameState(loaded);
-            setActiveStageChapter(loaded.chapter);
-            setSaveOpen(false);
-          }}
-          onClose={() => {
-            setSaveOpen(false);
-            setSaveExists(hasAnySave());
-          }}
-        />
-      )}
+        {saveOpen && (
+          <SaveSlotModal
+            currentState={gameState ?? undefined}
+            battleCheckpoint={savedCheckpoint}
+            onResumeCheckpoint={handleResumeCheckpoint}
+            onLoad={(loaded) => {
+              setActiveCheckpointToLoad(null);
+              setGameState(loaded);
+              setActiveStageChapter(loaded.chapter);
+              setSaveOpen(false);
+            }}
+            onClose={() => {
+              setSaveOpen(false);
+              setSaveExists(hasAnySave());
+              setSavedCheckpoint(loadBattleCheckpoint());
+            }}
+          />
+        )}
 
-      {bondOfficerId && gameState && (
-        <BondDialogueModal
-          officerId={bondOfficerId}
-          currentLevel={gameState.bonds[bondOfficerId]?.level ?? 1}
-          onComplete={handleBondComplete}
-          onClose={() => setBondOfficerId(null)}
-        />
-      )}
+        {settingsOpen && (
+          <SettingsModal
+            settings={userSettings}
+            onChange={updateSettings}
+            onReset={handleResetSettings}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
 
-      {diploDebateOpen && gameState && (
-        <DebateModal
-          allyId={bestDebaterId}
-          enemyId={getStageByChapter(gameState.chapter).diplomacyTargetId}
-          purpose="diplomacy"
-          equippedTreasures={gameState.equippedTreasures}
-          officerProgress={gameState.officerProgress}
-          onFinish={handleDiplomacyFinish}
-        />
-      )}
+        {bondOfficerId && gameState && (
+          <BondDialogueModal
+            officerId={bondOfficerId}
+            currentLevel={gameState.bonds[bondOfficerId]?.level ?? 1}
+            onComplete={handleBondComplete}
+            onClose={() => setBondOfficerId(null)}
+          />
+        )}
 
-      {activeCaptive && gameState && !prisonerDebateId && (
-        <PrisonerModal
-          captive={activeCaptive}
-          state={gameState}
-          strategistId={bestDebaterId}
-          onStartDebate={() => setPrisonerDebateId(activeCaptive.officerId)}
-          onGoldGift={() => {
-            const out = resolvePrisonerAction(gameState, activeCaptive.officerId, 'gold_gift');
-            if (!out.nextState.captives.some((c) => c.officerId === activeCaptive.officerId)) {
+        {diploDebateOpen && gameState && (
+          <DebateModal
+            allyId={bestDebaterId}
+            enemyId={getStageByChapter(gameState.chapter).diplomacyTargetId}
+            purpose="diplomacy"
+            equippedTreasures={gameState.equippedTreasures}
+            officerProgress={gameState.officerProgress}
+            onFinish={handleDiplomacyFinish}
+          />
+        )}
+
+        {activeCaptive && gameState && !prisonerDebateId && (
+          <PrisonerModal
+            captive={activeCaptive}
+            state={gameState}
+            strategistId={bestDebaterId}
+            onStartDebate={() => setPrisonerDebateId(activeCaptive.officerId)}
+            onGoldGift={() => {
+              const out = resolvePrisonerAction(gameState, activeCaptive.officerId, 'gold_gift');
+              if (!out.nextState.captives.some((c) => c.officerId === activeCaptive.officerId)) {
+                setPrisonerOfficerId(null);
+              }
+              commitState(out.nextState);
+            }}
+            onRelease={() => {
+              const out = resolvePrisonerAction(gameState, activeCaptive.officerId, 'release');
               setPrisonerOfficerId(null);
+              commitState(out.nextState);
+            }}
+            onClose={() => setPrisonerOfficerId(null)}
+          />
+        )}
+
+        {prisonerDebateId && gameState && (
+          <DebateModal
+            allyId={bestDebaterId}
+            enemyId={prisonerDebateId}
+            purpose="prisoner"
+            equippedTreasures={gameState.equippedTreasures}
+            officerProgress={gameState.officerProgress}
+            onFinish={handlePrisonerDebateFinish}
+          />
+        )}
+
+        {tutorialMode === 'council' && gameState?.phase === 'council' && (
+          <InteractiveTutorialOverlay
+            faction={gameState.faction}
+            steps={COUNCIL_TUTORIAL_STEPS}
+            stepIndex={tutorialStep}
+            labelPrefix="군막 입문 안내"
+            onPrev={() => setTutorialStep((s) => Math.max(0, s - 1))}
+            onNext={() => setTutorialStep((s) => Math.min(COUNCIL_TUTORIAL_STEPS.length - 1, s + 1))}
+            onSkip={() => closeTutorial('council')}
+            onFinish={() => closeTutorial('council')}
+          />
+        )}
+
+        {tutorialMode === 'battle' && gameState?.phase === 'battle' && (
+          <InteractiveTutorialOverlay
+            faction={gameState.faction}
+            steps={BATTLE_TUTORIAL_STEPS}
+            stepIndex={tutorialStep}
+            labelPrefix="전장 실전 안내"
+            onPrev={() => setTutorialStep((s) => Math.max(0, s - 1))}
+            onNext={() => setTutorialStep((s) => Math.min(BATTLE_TUTORIAL_STEPS.length - 1, s + 1))}
+            onSkip={() => closeTutorial('battle')}
+            onFinish={() => closeTutorial('battle')}
+          />
+        )}
+
+        {guideOpen && (
+          <TutorialGuideModal
+            initialTab={guideInitialTab}
+            inBattle={gameState?.phase === 'battle'}
+            onStartCouncilTutorial={
+              gameState?.phase === 'council'
+                ? () => {
+                    setTutorialMode('council');
+                    setTutorialStep(0);
+                  }
+                : undefined
             }
-            commitState(out.nextState);
-          }}
-          onRelease={() => {
-            const out = resolvePrisonerAction(gameState, activeCaptive.officerId, 'release');
-            setPrisonerOfficerId(null);
-            commitState(out.nextState);
-          }}
-          onClose={() => setPrisonerOfficerId(null)}
-        />
-      )}
-
-      {prisonerDebateId && gameState && (
-        <DebateModal
-          allyId={bestDebaterId}
-          enemyId={prisonerDebateId}
-          purpose="prisoner"
-          equippedTreasures={gameState.equippedTreasures}
-          officerProgress={gameState.officerProgress}
-          onFinish={handlePrisonerDebateFinish}
-        />
-      )}
-
-      {tutorialMode === 'council' && gameState?.phase === 'council' && (
-        <InteractiveTutorialOverlay
-          faction={gameState.faction}
-          steps={COUNCIL_TUTORIAL_STEPS}
-          stepIndex={tutorialStep}
-          labelPrefix="군막 입문 안내"
-          onPrev={() => setTutorialStep((s) => Math.max(0, s - 1))}
-          onNext={() => setTutorialStep((s) => Math.min(COUNCIL_TUTORIAL_STEPS.length - 1, s + 1))}
-          onSkip={() => closeTutorial('council')}
-          onFinish={() => closeTutorial('council')}
-        />
-      )}
-
-      {tutorialMode === 'battle' && gameState?.phase === 'battle' && (
-        <InteractiveTutorialOverlay
-          faction={gameState.faction}
-          steps={BATTLE_TUTORIAL_STEPS}
-          stepIndex={tutorialStep}
-          labelPrefix="전장 실전 안내"
-          onPrev={() => setTutorialStep((s) => Math.max(0, s - 1))}
-          onNext={() => setTutorialStep((s) => Math.min(BATTLE_TUTORIAL_STEPS.length - 1, s + 1))}
-          onSkip={() => closeTutorial('battle')}
-          onFinish={() => closeTutorial('battle')}
-        />
-      )}
-
-      {guideOpen && (
-        <TutorialGuideModal
-          initialTab={guideInitialTab}
-          inBattle={gameState?.phase === 'battle'}
-          onStartCouncilTutorial={
-            gameState?.phase === 'council'
-              ? () => {
-                  setTutorialMode('council');
-                  setTutorialStep(0);
-                }
-              : undefined
-          }
-          onStartBattleTutorial={
-            gameState?.phase === 'battle'
-              ? () => {
-                  setTutorialMode('battle');
-                  setTutorialStep(0);
-                }
-              : undefined
-          }
-          onClose={() => setGuideOpen(false)}
-        />
-      )}
+            onStartBattleTutorial={
+              gameState?.phase === 'battle'
+                ? () => {
+                    setTutorialMode('battle');
+                    setTutorialStep(0);
+                  }
+                : undefined
+            }
+            onStartSkirmish={startSkirmish}
+            onClose={() => setGuideOpen(false)}
+          />
+        )}
+      </Suspense>
     </div>
   );
 };

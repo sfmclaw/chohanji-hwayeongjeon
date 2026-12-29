@@ -24,19 +24,20 @@ import {
 } from '../data/progression';
 import {
   computeDomesticBonuses,
+  computeGarrisonEffects,
   computeMaxTroops,
   createDefaultOfficerProgress,
   type DomesticCommandId,
 } from '../engine/domesticEngine';
 import { consumeTurnFood, initBattleUnits } from '../engine/tacticalEngine';
-import type { ConsumableId, EquipmentSlot, GameState, WarDoctrineId } from '../types/game';
+import type { CampTabId, ConsumableId, EquipmentSlot, GameState, GarrisonId, WarDoctrineId } from '../types/game';
 import { DeployFormationTab } from './council/DeployFormationTab';
 import { BlacksmithTab, BondGardenTab, PrisonTab, PromotionTab } from './council/FacilityTabs';
 import { OfficerPortraitImg } from './council/OfficerPortraitImg';
 import { OfficerShowcasePanel } from './council/OfficerShowcasePanel';
 import { StrategicOverviewTab } from './council/StrategicOverviewTab';
 
-export type CampTabId = 'overview' | 'deploy' | 'blacksmith' | 'promotion' | 'prison' | 'bond';
+export type { CampTabId };
 type RosterFilter = 'all' | 'deploy' | 'domestic' | 'upgrade';
 type RosterSort = 'deploy' | 'war' | 'int' | 'pol';
 
@@ -66,6 +67,8 @@ interface CouncilViewProps {
   onReorderDeploy: (officerId: string, dir: 'left' | 'right') => void;
   onAutoDeploy: () => void;
   onSelectDoctrine: (doctrineId: WarDoctrineId) => void;
+  onAssignGarrison: (garrisonId: GarrisonId, officerId: string | null) => void;
+  onAutoAssignGarrison: () => void;
 }
 
 const FACILITY_META: Record<
@@ -136,6 +139,8 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
   onReorderDeploy,
   onAutoDeploy,
   onSelectDoctrine,
+  onAssignGarrison,
+  onAutoAssignGarrison,
 }) => {
   const defaultAdjutant = state.faction === 'chu' ? 'yuji' : 'lvzhi';
   const [selectedOfficerId, setSelectedOfficerId] = useState(defaultAdjutant);
@@ -155,6 +160,7 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
   const maxSlots = stage.maxDeploySlots ?? 7;
   const adjutant = OFFICER_MAP[selectedOfficerId] ?? OFFICER_MAP[defaultAdjutant];
   const bonuses = computeDomesticBonuses(state.domestic);
+  const garrisonEffects = useMemo(() => computeGarrisonEffects(state), [state]);
   const activeDoctrine = WAR_DOCTRINE_MAP[state.warDoctrine ?? 'vanguard_rush'];
   const facility = FACILITY_META[activeTab];
 
@@ -216,7 +222,13 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
       state.enemyMoralePenaltyNext,
       state.officerProgress,
       state.deployRoster,
-      { order: state.domestic.order, doctrine: state.warDoctrine },
+      {
+        order: state.domestic.order,
+        doctrine: state.warDoctrine,
+        garrisonMoraleDrain: garrisonEffects.enemyMoraleDrain,
+        codexStatBonus: state.codexStatBonus,
+        codexLeadChaBonus: state.codexLeadChaBonus,
+      },
     );
   }, [
     stage,
@@ -229,14 +241,18 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
     state.officerProgress,
     state.deployRoster,
     state.warDoctrine,
+    state.codexStatBonus,
+    state.codexLeadChaBonus,
+    garrisonEffects.enemyMoraleDrain,
   ]);
 
   const estTurnFood = useMemo(() => {
     return consumeTurnFood(state.domestic.food, previewUnits, {
       agriculture: state.domestic.agriculture,
       doctrine: state.warDoctrine,
+      extraSavePct: garrisonEffects.extraFoodSavePct,
     }).consumed;
-  }, [state.domestic.food, previewUnits, state.domestic.agriculture, state.warDoctrine]);
+  }, [state.domestic.food, previewUnits, state.domestic.agriculture, state.warDoctrine, garrisonEffects.extraFoodSavePct]);
 
   const enemyTotalPreview = useMemo(() => {
     return previewUnits.filter((u) => u.side === 'enemy').reduce((s, u) => s + u.hp, 0);
@@ -609,6 +625,8 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
                 onRunDomestic={onRunDomestic}
                 onAutoDomestic={onAutoDomestic}
                 onSelectDoctrine={onSelectDoctrine}
+                onAssignGarrison={onAssignGarrison}
+                onAutoAssignGarrison={onAutoAssignGarrison}
                 onOpenDiplomacy={onOpenDiplomacy}
                 onStartBattle={onStartBattle}
               />
@@ -762,3 +780,5 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
     </main>
   );
 };
+
+export default CouncilView;

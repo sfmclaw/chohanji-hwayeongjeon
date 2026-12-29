@@ -138,3 +138,5 @@ export const PrisonerModal: React.FC<PrisonerModalProps> = ({
     </div>
   );
 };
+
+export default PrisonerModal;

@@ -1,4 +1,5 @@
 import { getStageByChapter } from '../data/campaigns';
+import { GARRISON_DEFS, GARRISON_MAP, getGarrisonName } from '../data/garrisons';
 import { ALL_OFFICERS, OFFICER_MAP } from '../data/officers';
 import {
   CLASS_PROMOTION_COSTS,
@@ -20,6 +21,7 @@ import type {
   DifficultyId,
   DomesticState,
   GameState,
+  GarrisonId,
   KoeiStats,
   OfficerProgress,
   PlayableFactionId,
@@ -88,6 +90,7 @@ export function getEffectiveStats(
   officerId: string,
   equippedTreasures: Record<string, string> = {},
   officerProgressMap: Record<string, OfficerProgress> = {},
+  metaBonus?: { allStat?: number; ldrCha?: number },
 ): KoeiStats {
   const officer = OFFICER_MAP[officerId];
   if (!officer) {
@@ -141,6 +144,18 @@ export function getEffectiveStats(
     if (prog.armorForge > 0) {
       base.ldr += prog.armorForge * 3;
     }
+  }
+
+  if (metaBonus?.allStat) {
+    base.ldr += metaBonus.allStat;
+    base.war += metaBonus.allStat;
+    base.int += metaBonus.allStat;
+    base.pol += metaBonus.allStat;
+    base.cha += metaBonus.allStat;
+  }
+  if (metaBonus?.ldrCha) {
+    base.ldr += metaBonus.ldrCha;
+    base.cha += metaBonus.ldrCha;
   }
 
   return {
@@ -268,6 +283,27 @@ export function createInitialGameState(
   };
 }
 
+export function sanitizeGarrisonAssignments(
+  assignments: Partial<Record<GarrisonId, string>> | undefined,
+  recruitedIds: string[],
+  deployRoster: string[],
+): Partial<Record<GarrisonId, string>> {
+  const next: Partial<Record<GarrisonId, string>> = {};
+  if (!assignments) return next;
+  const used = new Set<string>();
+  for (const def of GARRISON_DEFS) {
+    const oid = assignments[def.id];
+    if (!oid) continue;
+    if (!OFFICER_MAP[oid]) continue;
+    if (!recruitedIds.includes(oid)) continue;
+    if (deployRoster.includes(oid)) continue;
+    if (used.has(oid)) continue;
+    next[def.id] = oid;
+    used.add(oid);
+  }
+  return next;
+}
+
 /**
  * 구버전(v1) 세이브 안전 마이그레이션
  */
@@ -292,6 +328,7 @@ export function ensureGameStateV2(raw: Partial<GameState> & Pick<GameState, 'fac
     raw.deployRoster && raw.deployRoster.length > 0
       ? raw.deployRoster.filter((id) => recruitedIds.includes(id))
       : base.deployRoster.filter((id) => recruitedIds.includes(id));
+  const safeDeploy = deployRoster.length > 0 ? deployRoster : recruitedIds.slice(0, 7);
 
   return {
     ...base,
@@ -302,10 +339,14 @@ export function ensureGameStateV2(raw: Partial<GameState> & Pick<GameState, 'fac
     equipmentStock: raw.equipmentStock ?? base.equipmentStock,
     consumables: { ...base.consumables, ...(raw.consumables ?? {}) },
     captives: raw.captives ?? [],
-    deployRoster: deployRoster.length > 0 ? deployRoster : recruitedIds.slice(0, 7),
+    deployRoster: safeDeploy,
     swornDualIds: raw.swornDualIds ?? [],
     fastCombat: raw.fastCombat ?? false,
     warDoctrine: raw.warDoctrine ?? 'vanguard_rush',
+    garrisonAssignments: sanitizeGarrisonAssignments(raw.garrisonAssignments, recruitedIds, safeDeploy),
+    ngPlusCycle: raw.ngPlusCycle ?? 0,
+    codexStatBonus: raw.codexStatBonus ?? 0,
+    codexLeadChaBonus: raw.codexLeadChaBonus ?? 0,
   };
 }
 
@@ -339,8 +380,13 @@ export function computeDomesticBonuses(domestic: DomesticState): DomesticBonuses
   };
 }
 
-export function getDiscountedPrice(basePrice: number, commerce: number): number {
-  const pct = commerce >= 90 ? 10 : commerce >= 70 ? 5 : 0;
+export function getDiscountedPrice(
+  basePrice: number,
+  commerce: number,
+  extraDiscountPct = 0,
+): number {
+  const commercePct = commerce >= 90 ? 10 : commerce >= 70 ? 5 : 0;
+  const pct = Math.min(20, Math.max(0, commercePct + extraDiscountPct));
   if (pct <= 0) return basePrice;
   return Math.max(10, Math.round((basePrice * (100 - pct)) / 100));
 }
@@ -591,8 +637,20 @@ export function toggleDeployOfficer(state: GameState, officerId: string, maxSlot
     return { nextState: state, message: `출진 슬롯이 가득 찼습니다. (최대 ${maxSlots}부대)` };
   }
   const nextRoster = [...state.deployRoster, officerId];
-  const msg = `${offName} 부대를 출진 선봉 명단에 편성했습니다! (${nextRoster.length}/${maxSlots})`;
-  return { nextState: { ...state, deployRoster: nextRoster, tacticalLog: appendLog(state, msg) }, message: msg };
+  const nextGarrisons = sanitizeGarrisonAssignments(state.garrisonAssignments, state.recruitedIds, nextRoster);
+  const removedFromGarrison =
+    Object.values(state.garrisonAssignments ?? {}).includes(officerId) &&
+    !Object.values(nextGarrisons).includes(officerId);
+  const msg = `${offName} 부대를 출진 선봉 명단에 편성했습니다! (${nextRoster.length}/${maxSlots})${removedFromGarrison ? ' (후방 태수 자동 해임)' : ''}`;
+  return {
+    nextState: {
+      ...state,
+      deployRoster: nextRoster,
+      garrisonAssignments: nextGarrisons,
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
+  };
 }
 
 /**
@@ -684,11 +742,12 @@ export function replenishAllDeployedTroops(state: GameState): DomesticResult {
 export function buyEquipment(state: GameState, itemId: string): DomesticResult {
   const item = EQUIPMENT_MAP[itemId];
   if (!item) return { nextState: state, message: '존재하지 않는 장비입니다.' };
-  const price = getDiscountedPrice(item.price, state.domestic.commerce);
+  const extraDisc = computeGarrisonEffects(state).extraShopDiscountPct;
+  const price = getDiscountedPrice(item.price, state.domestic.commerce, extraDisc);
   if (state.domestic.gold < price) {
     return { nextState: state, message: `군자금이 부족합니다. (필요: ${price}냥)` };
   }
-  const discountTag = price < item.price ? ` (상업 할인 -${item.price - price}냥)` : '';
+  const discountTag = price < item.price ? ` (상업·방면군 할인 -${item.price - price}냥)` : '';
   const msg = `대장간에서 「${item.name}」을(를) 구매했습니다. (군자금 -${price}냥)${discountTag}`;
   return {
     nextState: {
@@ -801,12 +860,13 @@ export function forgeOfficerEquipment(
 
 export function buyConsumable(state: GameState, consumableId: ConsumableId, qty = 1): DomesticResult {
   const def = CONSUMABLE_MAP[consumableId];
-  const unitPrice = getDiscountedPrice(def.price, state.domestic.commerce);
+  const extraDisc = computeGarrisonEffects(state).extraShopDiscountPct;
+  const unitPrice = getDiscountedPrice(def.price, state.domestic.commerce, extraDisc);
   const totalCost = unitPrice * qty;
   if (state.domestic.gold < totalCost) {
     return { nextState: state, message: `군자금이 부족합니다. (필요: ${totalCost}냥)` };
   }
-  const discountTag = unitPrice < def.price ? ` (상업 할인 적용)` : '';
+  const discountTag = unitPrice < def.price ? ` (상업·방면군 할인 적용)` : '';
   const msg = `군수고에서 ${def.name} ${qty}개 구매 완료 (군자금 -${totalCost}냥).${discountTag}`;
   return {
     nextState: {
@@ -885,11 +945,13 @@ export function autoOptimizeDeployRoster(state: GameState, maxSlots = 7): Domest
   pickByPredicate((id) => supportClasses.has(OFFICER_MAP[id].unitClass), 1);
   pickByPredicate(() => true, maxSlots);
 
+  const nextGarrisons = sanitizeGarrisonAssignments(state.garrisonAssignments, state.recruitedIds, picked);
   const msg = `정예 균형 편성 완료! (${picked.map((id) => OFFICER_MAP[id]?.name ?? id).join(' · ')})`;
   return {
     nextState: {
       ...state,
       deployRoster: picked,
+      garrisonAssignments: nextGarrisons,
       lastCouncilReport: makeReport(state.faction === 'chu' ? 'fanzeng' : 'zhangliang', '자동 정예 진용 편성', msg),
       tacticalLog: appendLog(state, msg),
     },
@@ -1246,4 +1308,214 @@ export function autoEquipBestStock(state: GameState, officerId: string): Domesti
     message: msg,
   };
 }
+
+// =========================================================================
+// v2.4.0 후방 거점 방면군 도독부(비출진 무장 태수 위임) 엔진
+// =========================================================================
+export interface GarrisonEffects {
+  extraTaxGold: number;
+  extraHarvestFood: number;
+  extraVolunteerTroops: number;
+  extraShopDiscountPct: number;
+  extraFoodSavePct: number;
+  enemyMoraleDrain: number;
+  bonusConsumables: ConsumableId[];
+  assignedOfficerIds: string[];
+}
+
+export function getAvailableGarrisonOfficers(state: GameState): string[] {
+  return state.recruitedIds.filter((oid) => OFFICER_MAP[oid] && !state.deployRoster.includes(oid));
+}
+
+export function scoreGarrisonCandidate(
+  state: GameState,
+  garrisonId: GarrisonId,
+  officerId: string,
+): { score: number; isSpecialty: boolean } {
+  const def = GARRISON_MAP[garrisonId];
+  if (!def || !OFFICER_MAP[officerId]) return { score: 0, isSpecialty: false };
+  const stats = getEffectiveStats(officerId, state.equippedTreasures, state.officerProgress, {
+    allStat: state.codexStatBonus,
+    ldrCha: state.codexLeadChaBonus,
+  });
+  const avg = def.statKeys.reduce((sum, key) => sum + stats[key], 0) / Math.max(1, def.statKeys.length);
+  const isSpecialty = def.specialtyOfficerIds.includes(officerId);
+  return {
+    score: Math.round(avg * (isSpecialty ? 1.25 : 1)),
+    isSpecialty,
+  };
+}
+
+export function assignGarrisonCommander(
+  state: GameState,
+  garrisonId: GarrisonId,
+  officerId: string | null,
+): DomesticResult {
+  const def = GARRISON_MAP[garrisonId];
+  if (!def) return { nextState: state, message: '알 수 없는 후방 거점입니다.' };
+  const garrisonName = getGarrisonName(garrisonId, state.faction);
+  if (state.chapter < def.unlockChapter) {
+    return { nextState: state, message: `「${garrisonName}」은(는) 제${def.unlockChapter}장에 개방됩니다.` };
+  }
+
+  const nextAssignments: Partial<Record<GarrisonId, string>> = {
+    ...sanitizeGarrisonAssignments(state.garrisonAssignments, state.recruitedIds, state.deployRoster),
+  };
+
+  if (!officerId) {
+    delete nextAssignments[garrisonId];
+    const msg = `「${garrisonName}」 태수 파견을 해제했습니다.`;
+    return {
+      nextState: {
+        ...state,
+        garrisonAssignments: nextAssignments,
+        tacticalLog: appendLog(state, msg),
+      },
+      message: msg,
+    };
+  }
+
+  if (!state.recruitedIds.includes(officerId)) {
+    return { nextState: state, message: '휘하에 없는 무장은 파견할 수 없습니다.' };
+  }
+  if (state.deployRoster.includes(officerId)) {
+    return { nextState: state, message: '현재 출진 명단에 오른 무장은 후방 태수로 파견할 수 없습니다.' };
+  }
+
+  // 다른 거점에 파견 중이었다면 자리 이동
+  for (const key of Object.keys(nextAssignments) as GarrisonId[]) {
+    if (nextAssignments[key] === officerId && key !== garrisonId) {
+      delete nextAssignments[key];
+    }
+  }
+  nextAssignments[garrisonId] = officerId;
+
+  const offName = OFFICER_MAP[officerId]?.name ?? officerId;
+  const { score, isSpecialty } = scoreGarrisonCandidate(state, garrisonId, officerId);
+  const msg = `${offName}을(를) 「${garrisonName}」 태수로 파견했습니다! (적성 ${score}${isSpecialty ? ' · 특화 ×1.25' : ''})`;
+  return {
+    nextState: {
+      ...state,
+      garrisonAssignments: nextAssignments,
+      lastCouncilReport: makeReport(officerId, '후방 방면군 태수 임명', msg, isSpecialty),
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
+  };
+}
+
+export function autoAssignGarrisons(state: GameState): DomesticResult {
+  const unlocked = GARRISON_DEFS.filter((g) => state.chapter >= g.unlockChapter);
+  const pool = [...getAvailableGarrisonOfficers(state)];
+  if (pool.length === 0) {
+    return { nextState: state, message: '파견 가능한 비출진 무장이 없습니다. (출진 외 무장을 영입하거나 편성을 조정하세요.)' };
+  }
+
+  const nextAssignments: Partial<Record<GarrisonId, string>> = {};
+  const assignedLabels: string[] = [];
+  const used = new Set<string>();
+
+  for (const def of unlocked) {
+    const best = pool
+      .filter((oid) => !used.has(oid))
+      .map((oid) => ({ oid, ...scoreGarrisonCandidate(state, def.id, oid) }))
+      .sort((a, b) => b.score - a.score)[0];
+    if (!best) continue;
+    nextAssignments[def.id] = best.oid;
+    used.add(best.oid);
+    assignedLabels.push(`${getGarrisonName(def.id, state.faction)}→${OFFICER_MAP[best.oid]?.name}`);
+  }
+
+  const msg =
+    assignedLabels.length > 0
+      ? `비출진 무장 자동 파견 완료! (${assignedLabels.join(' / ')})`
+      : '배정 가능한 거점이 없습니다.';
+
+  return {
+    nextState: {
+      ...state,
+      garrisonAssignments: nextAssignments,
+      lastCouncilReport: makeReport(
+        state.faction === 'chu' ? 'fanzeng' : 'xiaohe',
+        '방면군 최적 자동 파견',
+        msg,
+        assignedLabels.length >= 2,
+      ),
+      tacticalLog: appendLog(state, msg),
+    },
+    message: msg,
+  };
+}
+
+export function computeGarrisonEffects(state: GameState): GarrisonEffects {
+  const clean = sanitizeGarrisonAssignments(state.garrisonAssignments, state.recruitedIds, state.deployRoster);
+  let extraTaxGold = 0;
+  let extraHarvestFood = 0;
+  let extraVolunteerTroops = 0;
+  let extraShopDiscountPct = 0;
+  let extraFoodSavePct = 0;
+  let enemyMoraleDrain = 0;
+  const bonusConsumables: ConsumableId[] = [];
+  const assignedOfficerIds: string[] = [];
+
+  for (const def of GARRISON_DEFS) {
+    if (state.chapter < def.unlockChapter) continue;
+    const oid = clean[def.id];
+    if (!oid) continue;
+    assignedOfficerIds.push(oid);
+    const { score } = scoreGarrisonCandidate(state, def.id, oid);
+    const ratio = Math.min(1.4, Math.max(0.4, score / 90));
+
+    if (def.id === 'rear_granary') {
+      extraHarvestFood += Math.round(240 + 270 * ratio);
+      extraFoodSavePct += 6;
+    } else if (def.id === 'capital_market') {
+      extraTaxGold += Math.round(180 + 215 * ratio);
+      extraShopDiscountPct += 5;
+    } else if (def.id === 'armory_fort') {
+      extraVolunteerTroops += Math.round(450 + 460 * ratio);
+      bonusConsumables.push('herb_pack');
+    } else if (def.id === 'frontier_command') {
+      extraVolunteerTroops += Math.round(500 + 500 * ratio);
+      enemyMoraleDrain += 6;
+    }
+  }
+
+  return {
+    extraTaxGold,
+    extraHarvestFood,
+    extraVolunteerTroops,
+    extraShopDiscountPct,
+    extraFoodSavePct,
+    enemyMoraleDrain,
+    bonusConsumables,
+    assignedOfficerIds,
+  };
+}
+
+export function grantOfficerProgressExp(
+  progress: OfficerProgress,
+  officerId: string,
+  gainedExp: number,
+  training: number,
+): OfficerProgress {
+  let nextLevel = progress.level;
+  let nextExp = progress.exp + gainedExp;
+  while (nextExp >= 100 && nextLevel < 30) {
+    nextExp -= 100;
+    nextLevel += 1;
+  }
+  const updatedDraft: OfficerProgress = {
+    ...progress,
+    level: nextLevel,
+    exp: nextLevel >= 30 ? 0 : nextExp,
+  };
+  const maxTroops = computeMaxTroops(officerId, updatedDraft, training);
+  updatedDraft.maxTroops = maxTroops;
+  if (nextLevel > progress.level) {
+    updatedDraft.troops = Math.min(maxTroops, updatedDraft.troops + (nextLevel - progress.level) * 110);
+  }
+  return updatedDraft;
+}
+
 

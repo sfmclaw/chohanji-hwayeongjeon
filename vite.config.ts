@@ -15,6 +15,18 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     assetsInlineLimit: 0,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          minSize: 20000,
+          groups: [
+            { name: 'vendor-react', test: /node_modules[\\/](react|react-dom|scheduler)/ },
+            { name: 'vendor-icons', test: /node_modules[\\/]lucide-react/ },
+            { name: 'chohan-data', test: /[\\/]src[\\/]data[\\/]/ },
+          ],
+        },
+      },
+    },
   },
   test: {
     environment: 'node',

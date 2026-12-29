@@ -260,8 +260,9 @@ export interface StageScriptDialogue {
 }
 
 export interface TacticalStageDef {
-  chapter: number; // 0: 연무장 수련전, 1~6: 정규 전역
+  chapter: number; // -1: 입문 교습전, 0: 연무장 수련전, 1~6: 정규 전역
   isTraining?: boolean;
+  isTutorialSkirmish?: boolean;
   maxDeploySlots?: number;
   title: string;
   subtitle: string;
@@ -362,9 +363,14 @@ export interface ChapterClearRecord {
   featAchieved: boolean;
 }
 
+export type CampTabId = 'overview' | 'deploy' | 'blacksmith' | 'promotion' | 'prison' | 'bond';
+
+export type GarrisonId = 'rear_granary' | 'capital_market' | 'armory_fort' | 'frontier_command';
+
 export interface BattleSummaryPayload {
   victory: boolean;
   isTraining: boolean;
+  isTutorialSkirmish?: boolean;
   turns: number;
   featAchieved: boolean;
   foodSpent: number;
@@ -411,6 +417,11 @@ export interface GameState {
   // v2.2 내정 실효화 · 출진 군략 · 어전 보고 배너
   warDoctrine?: WarDoctrineId;
   lastCouncilReport?: CouncilReportBanner;
+  // v2.4 후방 방면군 위임 · 다회차 계승 · 열전 특전
+  garrisonAssignments?: Partial<Record<GarrisonId, string>>;
+  ngPlusCycle?: number;
+  codexStatBonus?: number;
+  codexLeadChaBonus?: number;
 }
 
 export interface SaveSlotMeta {

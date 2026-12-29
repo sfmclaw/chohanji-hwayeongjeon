@@ -15,16 +15,20 @@ import {
   Zap,
 } from 'lucide-react';
 import { CAMPAIGN_STAGES, getStageByChapter } from '../../data/campaigns';
+import { GARRISON_DEFS, getGarrisonName } from '../../data/garrisons';
 import { OFFICER_MAP } from '../../data/officers';
 import { WAR_DOCTRINES } from '../../data/progression';
 import { TREASURE_MAP } from '../../data/treasures';
 import {
   computeDomesticBonuses,
+  computeGarrisonEffects,
+  getAvailableGarrisonOfficers,
   previewDomesticCommand,
   recommendDomesticOfficers,
+  scoreGarrisonCandidate,
   type DomesticCommandId,
 } from '../../engine/domesticEngine';
-import type { GameState, WarDoctrineId } from '../../types/game';
+import type { GameState, GarrisonId, WarDoctrineId } from '../../types/game';
 import { OfficerPortraitImg } from './OfficerPortraitImg';
 
 interface StrategicOverviewTabProps {
@@ -34,6 +38,8 @@ interface StrategicOverviewTabProps {
   onRunDomestic: (cmd: DomesticCommandId, officerId: string) => void;
   onAutoDomestic: () => void;
   onSelectDoctrine: (doctrineId: WarDoctrineId) => void;
+  onAssignGarrison: (garrisonId: GarrisonId, officerId: string | null) => void;
+  onAutoAssignGarrison: () => void;
   onOpenDiplomacy: () => void;
   onStartBattle: (chapterOverride?: number) => void;
 }
@@ -94,6 +100,8 @@ export const StrategicOverviewTab: React.FC<StrategicOverviewTabProps> = ({
   onRunDomestic,
   onAutoDomestic,
   onSelectDoctrine,
+  onAssignGarrison,
+  onAutoAssignGarrison,
   onOpenDiplomacy,
   onStartBattle,
 }) => {
@@ -104,6 +112,8 @@ export const StrategicOverviewTab: React.FC<StrategicOverviewTabProps> = ({
   const inspectedStage = getStageByChapter(inspectedChapter);
   const currentStage = getStageByChapter(state.chapter);
   const bonuses = computeDomesticBonuses(state.domestic);
+  const garrisonEffects = useMemo(() => computeGarrisonEffects(state), [state]);
+  const garrisonPool = useMemo(() => getAvailableGarrisonOfficers(state), [state]);
   const activeDoctrine = state.warDoctrine ?? 'vanguard_rush';
 
   const enemySpawns = state.faction === 'chu' ? inspectedStage.chuEnemies : inspectedStage.hanEnemies;
@@ -296,6 +306,93 @@ export const StrategicOverviewTab: React.FC<StrategicOverviewTabProps> = ({
                 <span className="doctrine-effect">{doc.shortEffect}</span>
                 <small>{doc.description}</small>
               </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* STEP 2.5 · 후방 거점 방면군 도독부 (비출진 무장 태수 위임) */}
+      <div id="garrison-section" className="camp-subsection">
+        <div className="camp-subsection-head">
+          <h4>후방 방면군 도독부 · 비출진 태수 위임 (대기 {garrisonPool.length}인)</h4>
+          <button
+            id="btn-auto-garrison"
+            type="button"
+            className="btn-koei btn-koei-sm btn-koei-jade"
+            disabled={garrisonPool.length === 0}
+            onClick={onAutoAssignGarrison}
+          >
+            <Zap size={12} /> 비출진 무장 최적 자동 파견
+          </button>
+        </div>
+
+        <div className="ministry-summary-strip">
+          승전 추가 수송: <strong>세수 +{garrisonEffects.extraTaxGold}냥</strong> ·{' '}
+          <strong>군량 +{garrisonEffects.extraHarvestFood}석</strong> ·{' '}
+          <strong>의용병 +{garrisonEffects.extraVolunteerTroops.toLocaleString()}명</strong> ·{' '}
+          상점 할인 <strong>-{garrisonEffects.extraShopDiscountPct}%</strong> ·{' '}
+          군량 절감 <strong>-{garrisonEffects.extraFoodSavePct}%</strong> ·{' '}
+          적 사기 <strong>-{garrisonEffects.enemyMoraleDrain}</strong> (파견 태수 승전 시 +65 EXP)
+        </div>
+
+        <div className="garrison-grid">
+          {GARRISON_DEFS.map((g) => {
+            const unlocked = state.chapter >= g.unlockChapter;
+            const assignedId = state.garrisonAssignments?.[g.id];
+            const assignedOff = assignedId ? OFFICER_MAP[assignedId] : undefined;
+            const assignedScore = assignedId ? scoreGarrisonCandidate(state, g.id, assignedId) : null;
+            const gName = getGarrisonName(g.id, state.faction);
+            const candidates = [...garrisonPool]
+              .map((oid) => ({ oid, ...scoreGarrisonCandidate(state, g.id, oid) }))
+              .sort((a, b) => b.score - a.score);
+
+            return (
+              <div
+                key={g.id}
+                className={`garrison-card accent-${g.accent} ${!unlocked ? 'is-locked' : assignedId ? 'is-assigned' : ''}`}
+              >
+                <div className="garrison-head">
+                  <span className="garrison-hanja">{g.hanja}</span>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <strong>{gName}</strong>
+                    <small>{g.roleTitle}</small>
+                  </div>
+                  {!unlocked && <span className="garrison-lock-pill">제{g.unlockChapter}장 개방</span>}
+                </div>
+
+                <div className="garrison-effect">{g.effectSummary}</div>
+
+                {unlocked ? (
+                  <div className="garrison-assign-row">
+                    {assignedOff && (
+                      <OfficerPortraitImg src={assignedOff.bustUrl} alt={assignedOff.name} className="garrison-avatar" />
+                    )}
+                    <select
+                      id={`select-garrison-${g.id}`}
+                      className="codex-input ministry-select"
+                      value={assignedId ?? ''}
+                      onChange={(e) => onAssignGarrison(g.id, e.target.value || null)}
+                      aria-label={`${gName} 태수 선택`}
+                    >
+                      <option value="">미파견 (비출진 {garrisonPool.length}인 중 선택)</option>
+                      {candidates.map((c) => (
+                        <option key={c.oid} value={c.oid}>
+                          {OFFICER_MAP[c.oid]?.name} (적성 {c.score}{c.isSpecialty ? ' ★특화' : ''})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div className="garrison-locked-note">제{g.unlockChapter}장 진입 시 태수 위임이 열립니다.</div>
+                )}
+
+                {unlocked && assignedOff && assignedScore && (
+                  <div className="garrison-foot">
+                    적성 <strong>{assignedScore.score}</strong>
+                    {assignedScore.isSpecialty && <span className="apt-badge best">특화 ×1.25</span>}
+                  </div>
+                )}
+              </div>
             );
           })}
         </div>

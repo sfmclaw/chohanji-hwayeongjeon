@@ -5,6 +5,8 @@
 class ChohanAudioEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
+  private bgmVolume = 0.7;
+  private sfxVolume = 0.8;
   private bgmTimer: number | null = null;
   private stepIdx = 0;
   private mode: 'council' | 'battle' | 'duel' | 'none' = 'none';
@@ -12,6 +14,11 @@ class ChohanAudioEngine {
 
   constructor() {
     this.bindIosUnlock();
+  }
+
+  private clampVol(v: number): number {
+    if (Number.isNaN(v)) return 0;
+    return Math.min(1, Math.max(0, v));
   }
 
   private bindIosUnlock() {
@@ -69,14 +76,36 @@ class ChohanAudioEngine {
     return this.muted;
   }
 
-  public toggleMute(): boolean {
-    this.muted = !this.muted;
+  public setMuted(muted: boolean): boolean {
+    this.muted = muted;
     if (this.muted) {
       this.stopBgm();
     } else if (this.mode !== 'none') {
       this.startBgm(this.mode);
     }
     return this.muted;
+  }
+
+  public toggleMute(): boolean {
+    return this.setMuted(!this.muted);
+  }
+
+  public setBgmVolume(vol0to1: number): number {
+    this.bgmVolume = this.clampVol(vol0to1);
+    return this.bgmVolume;
+  }
+
+  public getBgmVolume(): number {
+    return this.bgmVolume;
+  }
+
+  public setSfxVolume(vol0to1: number): number {
+    this.sfxVolume = this.clampVol(vol0to1);
+    return this.sfxVolume;
+  }
+
+  public getSfxVolume(): number {
+    return this.sfxVolume;
   }
 
   public startBgm(mode: 'council' | 'battle' | 'duel') {
@@ -91,17 +120,19 @@ class ChohanAudioEngine {
     };
     const notes = scales[mode];
     this.bgmTimer = window.setInterval(() => {
+      if (this.bgmVolume <= 0.01) return;
       const ctx = this.ensureContext();
       if (!ctx) return;
       const now = ctx.currentTime;
       const freq = notes[this.stepIdx % notes.length];
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
+      const basePeak = mode === 'council' ? 0.035 : 0.045;
       osc.type = mode === 'council' ? 'sine' : 'triangle';
       osc.frequency.setValueAtTime(freq, now);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(mode === 'council' ? 0.035 : 0.045, now + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0008, now + (tempo / 1000) * 0.92);
+      gain.gain.setValueAtTime(0.0005, now);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.001, basePeak * this.bgmVolume), now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0004, now + (tempo / 1000) * 0.92);
       osc.connect(gain).connect(ctx.destination);
       osc.start(now);
       osc.stop(now + tempo / 1000);
@@ -121,17 +152,19 @@ class ChohanAudioEngine {
   }
 
   public playSfx(kind: 'click' | 'sword' | 'fire' | 'ice' | 'heal' | 'drum') {
+    if (this.sfxVolume <= 0.01) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
+    const v = this.sfxVolume;
     if (kind === 'click') {
       osc.type = 'triangle';
       osc.frequency.setValueAtTime(520, now);
       osc.frequency.exponentialRampToValueAtTime(340, now + 0.08);
-      gain.gain.setValueAtTime(0.06, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      gain.gain.setValueAtTime(Math.max(0.001, 0.06 * v), now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.09);
       osc.connect(gain).connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.1);
@@ -139,8 +172,8 @@ class ChohanAudioEngine {
       osc.type = kind === 'drum' ? 'sine' : 'sawtooth';
       osc.frequency.setValueAtTime(kind === 'drum' ? 140 : 280, now);
       osc.frequency.exponentialRampToValueAtTime(52, now + 0.24);
-      gain.gain.setValueAtTime(0.11, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      gain.gain.setValueAtTime(Math.max(0.001, 0.11 * v), now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.26);
       osc.connect(gain).connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.27);
@@ -148,8 +181,8 @@ class ChohanAudioEngine {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(523.2, now);
       osc.frequency.linearRampToValueAtTime(784.0, now + 0.3);
-      gain.gain.setValueAtTime(0.07, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      gain.gain.setValueAtTime(Math.max(0.001, 0.07 * v), now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.35);
       osc.connect(gain).connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.36);
@@ -157,8 +190,8 @@ class ChohanAudioEngine {
       osc.type = kind === 'fire' ? 'sawtooth' : 'triangle';
       osc.frequency.setValueAtTime(kind === 'fire' ? 190 : 660, now);
       osc.frequency.exponentialRampToValueAtTime(kind === 'fire' ? 75 : 320, now + 0.32);
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+      gain.gain.setValueAtTime(Math.max(0.001, 0.08 * v), now);
+      gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.34);
       osc.connect(gain).connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.35);

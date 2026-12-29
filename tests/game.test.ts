@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CAMPAIGN_STAGES, deriveElevationGrid, getStageByChapter, TRAINING_STAGE } from '../src/data/campaigns';
+import { CAMPAIGN_STAGES, deriveElevationGrid, getStageByChapter, TRAINING_STAGE, TUTORIAL_SKIRMISH_STAGE } from '../src/data/campaigns';
 import { getBondDialogueForOfficer } from '../src/data/dialogues';
+import { GARRISON_DEFS, getGarrisonName } from '../src/data/garrisons';
 import { ALL_OFFICERS, OFFICER_MAP } from '../src/data/officers';
 import {
   BLACKSMITH_ITEMS,
@@ -12,8 +13,20 @@ import {
   DUAL_BOND_SKILLS,
 } from '../src/data/progression';
 import { TREASURES } from '../src/data/treasures';
+import { audioEngine } from '../src/engine/audioEngine';
+import {
+  clearBattleCheckpoint,
+  getInitialRewindCharges,
+  loadBattleCheckpoint,
+  pushTurnSnapshot,
+  rewindToSnapshot,
+  saveBattleCheckpoint,
+  type BattleTurnSnapshot,
+} from '../src/engine/battleCheckpointEngine';
 import {
   addBondPoints,
+  assignGarrisonCommander,
+  autoAssignGarrisons,
   autoEquipBestStock,
   autoExecuteDomesticTurn,
   autoOptimizeDeployRoster,
@@ -21,6 +34,7 @@ import {
   buyConsumable,
   buyEquipment,
   computeDomesticBonuses,
+  computeGarrisonEffects,
   createInitialGameState,
   equipBlacksmithItem,
   equipTreasure,
@@ -29,6 +43,7 @@ import {
   getBondAssistRate,
   getDiscountedPrice,
   getEffectiveStats,
+  grantOfficerProgressExp,
   previewDomesticCommand,
   promoteOfficerClass,
   promoteOfficerRank,
@@ -41,16 +56,31 @@ import {
   toggleDeployOfficer,
 } from '../src/engine/domesticEngine';
 import { initDebate, initDuel, stepDebateRound, stepDuelRound } from '../src/engine/duelAndDebateEngine';
+import {
+  applyNewGamePlusToState,
+  computeCodexCompletionBonuses,
+  createEmptyMetaProgression,
+  recordCampaignClear,
+  syncMetaFromGameState,
+} from '../src/engine/metaEngine';
 import { migrateLoadedGameState } from '../src/engine/saveEngine';
+import {
+  DEFAULT_USER_SETTINGS,
+  loadUserSettings,
+  resetUserSettings,
+  saveUserSettings,
+} from '../src/engine/settingsEngine';
 import {
   applyStratagem,
   canTriggerAdjacentDuel,
   canTriggerFieldPersuade,
+  chooseBestDefensiveFacing,
   computeCombatPreview,
   computeEnemyThreatTiles,
   consumeTurnFood,
   executeDualBondSkill,
   executeUltimateSkill,
+  getAiTacticalProfile,
   getAttackAngleRelation,
   getAvailableDualSkills,
   getClassMatchupMult,
@@ -757,5 +787,305 @@ describe('《초한지 화영전》 v2.3.0 튜토리얼 · 자동화 · 코드�
     expect(res.nextState.officerProgress.lvzhi.equipment.weapon).toBe('wpn_twin_swords');
   });
 });
+
+describe('《초한지 화영전》 v2.4.0 6대 고도화 검증', () => {
+  it('settingsEngine이 볼륨·글자 배율을 안전하게 정규화·저장·초기화한다', () => {
+    const saved = saveUserSettings({
+      ...DEFAULT_USER_SETTINGS,
+      bgmVolume: 145,
+      sfxVolume: -20,
+      fontScale: 'large',
+      muted: true,
+    });
+    expect(saved.bgmVolume).toBe(100);
+    expect(saved.sfxVolume).toBe(0);
+    expect(saved.fontScale).toBe('large');
+    expect(saved.muted).toBe(true);
+    expect(loadUserSettings().fontScale).toBe('large');
+
+    const reset = resetUserSettings();
+    expect(reset).toEqual(DEFAULT_USER_SETTINGS);
+  });
+
+  it('audioEngine BGM·SFX 볼륨 setter가 0~1 범위로 클램프된다', () => {
+    audioEngine.setBgmVolume(1.7);
+    audioEngine.setSfxVolume(-0.4);
+    expect(audioEngine.getBgmVolume()).toBe(1);
+    expect(audioEngine.getSfxVolume()).toBe(0);
+    audioEngine.setBgmVolume(0.7);
+    audioEngine.setSfxVolume(0.8);
+    expect(audioEngine.getBgmVolume()).toBeCloseTo(0.7);
+    expect(audioEngine.getSfxVolume()).toBeCloseTo(0.8);
+  });
+
+  it('metaEngine이 캠페인 클리어·영입 무장·보물·등급을 영구 누적한다', () => {
+    let s = createInitialGameState('han', 'koei');
+    s = {
+      ...s,
+      clearedChapters: [{ chapter: 1, grade: 'A', turns: 7, featAchieved: true }],
+    };
+    let meta = createEmptyMetaProgression();
+    meta = syncMetaFromGameState(meta, s);
+    expect(meta.unlockedOfficerIds.length).toBeGreaterThanOrEqual(s.recruitedIds.length);
+    expect(meta.bestGrades[1]).toBe('A');
+
+    s = {
+      ...s,
+      clearedChapters: [{ chapter: 1, grade: 'S', turns: 5, featAchieved: true }],
+    };
+    meta = recordCampaignClear(meta, s);
+    expect(meta.clearCount).toBe(1);
+    expect(meta.clearedFactions).toContain('han');
+    expect(meta.bestGrades[1]).toBe('S');
+  });
+
+  it('computeCodexCompletionBonuses가 20인/여걸24/40인 단계별 특전과 IF 결말 해금을 산출한다', () => {
+    const empty = createEmptyMetaProgression();
+    expect(computeCodexCompletionBonuses(empty).allStatBonus).toBe(0);
+    expect(computeCodexCompletionBonuses(empty).ifEndingUnlocked).toBe(false);
+
+    const twentyIds = ALL_OFFICERS.slice(0, 20).map((o) => o.id);
+    const tier20 = computeCodexCompletionBonuses({ ...empty, unlockedOfficerIds: twentyIds });
+    expect(tier20.tier20).toBe(true);
+    expect(tier20.allStatBonus).toBe(2);
+
+    const heroineIds = ALL_OFFICERS.filter((o) => o.gender === 'female').map((o) => o.id);
+    const allHero = computeCodexCompletionBonuses({ ...empty, unlockedOfficerIds: heroineIds });
+    expect(allHero.allHeroines).toBe(true);
+    expect(allHero.ldrChaBonus).toBe(3);
+    expect(allHero.ifEndingUnlocked).toBe(true);
+
+    const all40Ids = ALL_OFFICERS.map((o) => o.id);
+    const full = computeCodexCompletionBonuses({ ...empty, unlockedOfficerIds: all40Ids });
+    expect(full.all40).toBe(true);
+    expect(full.allStatBonus).toBe(5);
+    expect(full.reserveBonus).toBe(1500);
+  });
+
+  it('applyNewGamePlusToState가 명보물·인연 Lv.2·초기 자원을 신규 회차에 계승한다', () => {
+    const base = createInitialGameState('chu', 'koei');
+    const treasureId = TREASURES[0].id;
+    const meta = {
+      ...createEmptyMetaProgression(),
+      clearCount: 1,
+      clearedFactions: ['han' as const],
+      unlockedOfficerIds: ALL_OFFICERS.slice(0, 22).map((o) => o.id),
+      unlockedTreasureIds: [treasureId],
+      maxBondLevels: { yuji: 3 as const },
+    };
+    const ng = applyNewGamePlusToState(base, meta);
+    expect(ng.ngPlusCycle).toBe(2);
+    expect(ng.ownedTreasureIds).toContain(treasureId);
+    expect(ng.bonds.yuji?.level).toBeGreaterThanOrEqual(2);
+    expect(ng.domestic.gold).toBe(base.domestic.gold + 1000);
+    expect(ng.domestic.food).toBe(base.domestic.food + 800);
+    expect(ng.domestic.reserveTroops).toBe(base.domestic.reserveTroops + 1500);
+    expect(ng.consumables.promotion_seal).toBe((base.consumables.promotion_seal ?? 0) + 2);
+    expect(ng.codexStatBonus).toBe(2);
+  });
+
+  it('GARRISON_DEFS 4개 거점과 진영별 명칭이 모두 올바르게 정의되어 있다', () => {
+    expect(GARRISON_DEFS).toHaveLength(4);
+    expect(GARRISON_DEFS.map((g) => g.unlockChapter)).toEqual([1, 2, 3, 4]);
+    for (const def of GARRISON_DEFS) {
+      expect(getGarrisonName(def.id, 'han').length).toBeGreaterThan(2);
+      expect(getGarrisonName(def.id, 'chu').length).toBeGreaterThan(2);
+    }
+  });
+
+  it('assignGarrisonCommander가 출진 중 무장 및 미개방 장 배정을 거부하고 비출진 무장은 배정한다', () => {
+    let s = createInitialGameState('han', 'koei');
+    s = { ...s, recruitedIds: Array.from(new Set([...s.recruitedIds, 'boji', 'baqinger'])) };
+    const deployedId = s.deployRoster[0];
+
+    const rejectDeployed = assignGarrisonCommander(s, 'rear_granary', deployedId);
+    expect(rejectDeployed.nextState.garrisonAssignments?.rear_granary).toBeUndefined();
+    expect(rejectDeployed.message).toContain('출진');
+
+    const rejectLocked = assignGarrisonCommander(s, 'capital_market', 'baqinger');
+    expect(rejectLocked.nextState.garrisonAssignments?.capital_market).toBeUndefined();
+    expect(rejectLocked.message).toContain('제2장');
+
+    const ok = assignGarrisonCommander(s, 'rear_granary', 'boji');
+    expect(ok.nextState.garrisonAssignments?.rear_granary).toBe('boji');
+  });
+
+  it('toggleDeployOfficer로 후방 태수를 출진 편입하면 방면군 배정이 자동 해제된다', () => {
+    let s = createInitialGameState('han', 'koei');
+    s = {
+      ...s,
+      deployRoster: s.deployRoster.slice(0, 5),
+      recruitedIds: Array.from(new Set([...s.recruitedIds, 'boji'])),
+    };
+    s = assignGarrisonCommander(s, 'rear_granary', 'boji').nextState;
+    expect(s.garrisonAssignments?.rear_granary).toBe('boji');
+
+    s = toggleDeployOfficer(s, 'boji', 7).nextState;
+    expect(s.deployRoster).toContain('boji');
+    expect(s.garrisonAssignments?.rear_granary).toBeUndefined();
+  });
+
+  it('autoAssignGarrisons·computeGarrisonEffects·상점 할인 최대 20% 클램프가 정상 동작한다', () => {
+    let s = createInitialGameState('han', 'koei');
+    s = {
+      ...s,
+      chapter: 4,
+      deployRoster: s.deployRoster.slice(0, 4),
+      recruitedIds: Array.from(new Set([...s.recruitedIds, 'boji', 'baqinger', 'guanying', 'pengyue'])),
+    };
+    const out = autoAssignGarrisons(s);
+    const fx = computeGarrisonEffects(out.nextState);
+    expect(fx.assignedOfficerIds.length).toBe(4);
+    expect(fx.extraHarvestFood).toBeGreaterThan(200);
+    expect(fx.extraTaxGold).toBeGreaterThan(150);
+    expect(fx.extraVolunteerTroops).toBeGreaterThan(800);
+    expect(fx.extraShopDiscountPct).toBe(5);
+    expect(fx.extraFoodSavePct).toBe(6);
+    expect(fx.enemyMoraleDrain).toBe(6);
+    expect(fx.bonusConsumables).toContain('herb_pack');
+
+    expect(getDiscountedPrice(200, 95, 5)).toBe(170);
+    expect(getDiscountedPrice(200, 95, 20)).toBe(160);
+  });
+
+  it('grantOfficerProgressExp가 100 EXP 초과 시 레벨업과 최대 병력 갱신을 처리한다', () => {
+    const s = createInitialGameState('han', 'koei');
+    const oid = s.recruitedIds[0];
+    const base = { ...s.officerProgress[oid], level: 1, exp: 80 };
+    const next = grantOfficerProgressExp(base, oid, 65, s.domestic.training);
+    expect(next.level).toBe(2);
+    expect(next.exp).toBe(45);
+    expect(next.maxTroops).toBeGreaterThanOrEqual(base.maxTroops);
+  });
+
+  it('난이도별 AI 프로파일(getAiTacticalProfile)과 방어 시선 정렬(chooseBestDefensiveFacing)이 차등 동작한다', () => {
+    const story = getAiTacticalProfile('story');
+    const koei = getAiTacticalProfile('koei');
+    const hegemon = getAiTacticalProfile('hegemon');
+    expect(hegemon.backBonus).toBeGreaterThan(koei.backBonus);
+    expect(koei.backBonus).toBeGreaterThan(story.backBonus);
+    expect(hegemon.smartFacing).toBe(true);
+    expect(story.allowFreezeHeal).toBe(false);
+
+    const facing = chooseBestDefensiveFacing(
+      { x: 5, y: 5, isoFacing: 'SW' },
+      [{ x: 7, y: 5, hp: 3000 }],
+    );
+    expect(facing).toBe('SE');
+  });
+
+  it('난세 패왕(hegemon) AI는 배후 공격 타일이 사거리 내이면 배후 기습을 선택한다', () => {
+    const plainGrid = Array.from({ length: 8 }, () => Array.from({ length: 8 }, () => 'plain' as const));
+    const ally = {
+      uid: 'a_front',
+      officerId: 'liubang',
+      side: 'ally' as const,
+      x: 4,
+      y: 4,
+      hp: 4000,
+      maxHp: 4000,
+      mp: 40,
+      maxMp: 40,
+      morale: 100,
+      spirit: 0,
+      hasMoved: false,
+      hasActed: false,
+      statuses: {},
+      facing: 'right' as const,
+      isoFacing: 'SE' as const, // 등 뒤는 (-1, 0) => (3, 4) 쪽 (NW 방향이 배후)
+      level: 1,
+      exp: 0,
+      classTier: 1 as const,
+      rankId: 'zahao' as const,
+    };
+    const enemy = {
+      uid: 'e_cav',
+      officerId: 'xiangyu',
+      side: 'enemy' as const,
+      x: 4,
+      y: 3,
+      hp: 4200,
+      maxHp: 4200,
+      mp: 40,
+      maxMp: 40,
+      morale: 100,
+      spirit: 0,
+      hasMoved: false,
+      hasActed: false,
+      statuses: {},
+      facing: 'left' as const,
+      isoFacing: 'SW' as const,
+      level: 1,
+      exp: 0,
+      classTier: 1 as const,
+      rankId: 'zahao' as const,
+    };
+    const res = runEnemyTurnAll([ally, enemy], plainGrid, {}, {}, undefined, 'hegemon');
+    const afterEnemy = res.nextUnits.find((u) => u.uid === 'e_cav')!;
+    const angle = getAttackAngleRelation(afterEnemy.x, afterEnemy.y, ally.x, ally.y, ally.isoFacing);
+    expect(angle).toBe('back');
+  });
+
+  it('실습형 3합 교습전(chapter: -1)이 고정 2아군 투지 100% 및 보물·병참고와 함께 초기화된다', () => {
+    const s = createInitialGameState('han', 'koei');
+    const stage = getStageByChapter(-1);
+    expect(stage.chapter).toBe(-1);
+    expect(stage.title).toBe(TUTORIAL_SKIRMISH_STAGE.title);
+    expect(stage.isTutorialSkirmish).toBe(true);
+    expect((stage.chests ?? []).length).toBeGreaterThanOrEqual(1);
+    expect(stage.grid.flat().includes('depot')).toBe(true);
+
+    const units = initBattleUnits(stage, 'han', 'koei', 55, s.equippedTreasures);
+    const allies = units.filter((u) => u.side === 'ally');
+    expect(allies).toHaveLength(2);
+    expect(allies.every((u) => u.spirit === 100)).toBe(true);
+  });
+
+  it('battleCheckpointEngine의 되감기 횟수·스냅샷 보관·복구·저장/삭제가 정확히 동작한다', () => {
+    expect(getInitialRewindCharges('story')).toBe(5);
+    expect(getInitialRewindCharges('koei')).toBe(3);
+    expect(getInitialRewindCharges('hegemon')).toBe(2);
+
+    const baseSnap = (turn: number): BattleTurnSnapshot => ({
+      turn,
+      units: [],
+      grid: [['plain']],
+      battleFood: 1000 - turn * 50,
+      foodSpent: turn * 50,
+      foodLooted: 0,
+      goldLooted: 0,
+      lootedChestIds: [],
+      lootedDepotKeys: [],
+      lootedConsumables: [],
+      lootedEquipmentIds: [],
+      capturedOfficerIds: [],
+      logs: [`턴 ${turn}`],
+    });
+
+    let hist: BattleTurnSnapshot[] = [];
+    for (let t = 1; t <= 7; t++) hist = pushTurnSnapshot(hist, baseSnap(t), 5);
+    expect(hist).toHaveLength(5);
+    expect(hist[0].turn).toBe(3);
+
+    const sameTurn = rewindToSnapshot(hist, 7, true);
+    expect(sameTurn.target?.turn).toBe(7);
+
+    const prevTurn = rewindToSnapshot(hist, 7, false);
+    expect(prevTurn.target?.turn).toBe(6);
+
+    saveBattleCheckpoint({
+      stageChapter: 2,
+      faction: 'chu',
+      rewindsLeft: 3,
+      current: baseSnap(4),
+      history: hist,
+      savedAt: '12:00:00',
+    });
+    expect(loadBattleCheckpoint()?.stageChapter).toBe(2);
+    clearBattleCheckpoint();
+    expect(loadBattleCheckpoint()).toBeNull();
+  });
+});
+
 
 

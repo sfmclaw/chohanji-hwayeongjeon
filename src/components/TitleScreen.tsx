@@ -1,6 +1,8 @@
 import React from 'react';
-import { BookOpen, HelpCircle, Play, FolderOpen, Swords } from 'lucide-react';
+import { BookOpen, FolderOpen, HelpCircle, Play, Settings, Sparkles, Swords, Zap } from 'lucide-react';
 import { OFFICER_MAP } from '../data/officers';
+import type { MetaProgressionState } from '../engine/metaEngine';
+import { computeCodexCompletionBonuses } from '../engine/metaEngine';
 import type { DifficultyId, PlayableFactionId } from '../types/game';
 import { FullBodyStage } from './FullBodyStage';
 
@@ -8,33 +10,48 @@ interface TitleScreenProps {
   selectedFaction: PlayableFactionId;
   selectedDifficulty: DifficultyId;
   hasSave: boolean;
+  hasBattleCheckpoint?: boolean;
+  meta?: MetaProgressionState;
+  ngPlusEnabled?: boolean;
+  onToggleNgPlus?: () => void;
   onSelectFaction: (f: PlayableFactionId) => void;
   onSelectDifficulty: (d: DifficultyId) => void;
   onStartNew: () => void;
+  onStartSkirmish?: () => void;
+  onResumeCheckpoint?: () => void;
   onOpenContinue: () => void;
   onOpenCodex: () => void;
   onOpenGuide: () => void;
+  onOpenSettings?: () => void;
 }
 
 const DIFFICULTIES: Array<{ id: DifficultyId; label: string; hint: string }> = [
-  { id: 'story', label: '연의 입문', hint: '여유로운 병력·자금' },
-  { id: 'koei', label: '코에이 정통', hint: '균형 잡힌 전략' },
-  { id: 'hegemon', label: '난세 패왕', hint: '강화된 적 정예' },
+  { id: 'story', label: '연의 입문', hint: '여유로운 병력·자금 · 완화 AI' },
+  { id: 'koei', label: '코에이 정통', hint: '균형 잡힌 전략 · 치유·기습 AI' },
+  { id: 'hegemon', label: '난세 패왕', hint: '강화된 적 정예 · 배후/킬각 최상위 AI' },
 ];
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   selectedFaction,
   selectedDifficulty,
   hasSave,
+  hasBattleCheckpoint = false,
+  meta,
+  ngPlusEnabled = false,
+  onToggleNgPlus,
   onSelectFaction,
   onSelectDifficulty,
   onStartNew,
+  onStartSkirmish,
+  onResumeCheckpoint,
   onOpenContinue,
   onOpenCodex,
   onOpenGuide,
+  onOpenSettings,
 }) => {
   const yuji = OFFICER_MAP.yuji;
   const lvzhi = OFFICER_MAP.lvzhi;
+  const codexBonus = meta ? computeCodexCompletionBonuses(meta) : null;
 
   return (
     <section
@@ -55,9 +72,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* 중앙 타이틀 & 진영 선택 */}
       <div className="title-content koei-frame">
-        <div className="title-kicker">楚漢志 花影傳 · KOEI HYBRID SRPG</div>
+        <div className="title-kicker">楚漢志 花影傳 · KOEI HYBRID SRPG · v2.4</div>
         <h1 className="title-main">초한지 화영전</h1>
         <p className="title-subtitle">패왕과 여걸의 천하쟁패록</p>
+
+        {meta && codexBonus && (
+          <div className="title-meta-bar">
+            <span>열전 해금 <strong>{codexBonus.totalUnlocked}/40</strong></span>
+            <span>여걸 <strong>{codexBonus.femaleUnlocked}/24</strong></span>
+            <span>천하통일 <strong>{meta.clearCount}회</strong></span>
+            {codexBonus.allStatBonus > 0 && (
+              <span className="meta-bonus-pill">전능력치 +{codexBonus.allStatBonus}</span>
+            )}
+          </div>
+        )}
 
         <div className="faction-picker">
           <button
@@ -94,10 +122,47 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           ))}
         </div>
 
+        {meta && onToggleNgPlus && (
+          <div className="title-ngplus-row">
+            <button
+              id="btn-toggle-ngplus"
+              type="button"
+              className={`filter-chip ${ngPlusEnabled && meta.clearCount > 0 ? 'active' : ''}`}
+              disabled={meta.clearCount <= 0}
+              onClick={onToggleNgPlus}
+            >
+              <Sparkles size={12} style={{ verticalAlign: 'middle', marginRight: 4 }} />
+              {meta.clearCount > 0
+                ? `다회차 계승(NG+) ${ngPlusEnabled ? '적용중' : '사용 가능'}`
+                : '다회차 계승(NG+) — 천하통일 1회 후 개방'}
+            </button>
+          </div>
+        )}
+
         <div className="title-cta-group">
           <button id="btn-start-game" type="button" className="btn-koei btn-koei-primary" onClick={onStartNew}>
-            <Play size={16} /> 천하쟁패 개시
+            <Play size={16} /> {ngPlusEnabled && (meta?.clearCount ?? 0) > 0 ? '다회차 계승 개시' : '천하쟁패 개시'}
           </button>
+          {hasBattleCheckpoint && onResumeCheckpoint && (
+            <button
+              id="btn-resume-battle-title"
+              type="button"
+              className="btn-koei btn-koei-jade"
+              onClick={onResumeCheckpoint}
+            >
+              <Zap size={16} /> 진행 중 전장 즉시 복구
+            </button>
+          )}
+          {onStartSkirmish && (
+            <button
+              id="btn-start-skirmish-title"
+              type="button"
+              className="btn-koei"
+              onClick={onStartSkirmish}
+            >
+              <Swords size={15} /> 실습형 3합 교습전
+            </button>
+          )}
           <button
             id="btn-open-guide-title"
             type="button"
@@ -119,12 +184,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <FolderOpen size={16} /> 이어하기
             </button>
           )}
+          {onOpenSettings && (
+            <button id="btn-open-settings-title" type="button" className="btn-koei" onClick={onOpenSettings}>
+              <Settings size={15} /> 환경설정
+            </button>
+          )}
         </div>
       </div>
 
       <footer className="title-footer-meta">
         <Swords size={13} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-        전 무장 40인(여성 여걸 24인 전신 + 정사 남성 영웅 16인) 사기·한서 열전 완비 · 정청 내정 · 인연 교류 · 일기토 · 설전 · 6장 캠페인
+        전 무장 40인(여성 여걸 24인 전신 + 정사 남성 영웅 16인) 열전 완비 · 후방 방면군 위임 · 시계 되감기 · 다회차 NG+ · 환경설정
       </footer>
     </section>
   );

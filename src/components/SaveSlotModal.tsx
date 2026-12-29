@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
-import { X, Save, Trash2, FolderOpen } from 'lucide-react';
+import { FolderOpen, Save, Trash2, X, Zap } from 'lucide-react';
+import { getStageByChapter } from '../data/campaigns';
+import type { BattleCheckpointData } from '../engine/battleCheckpointEngine';
 import { deleteSave, listSaves, saveGame, type SaveSlotId } from '../engine/saveEngine';
 import type { GameState } from '../types/game';
 
 interface SaveSlotModalProps {
   currentState?: GameState;
+  battleCheckpoint?: BattleCheckpointData | null;
+  onResumeCheckpoint?: () => void;
   onLoad: (state: GameState) => void;
   onClose: () => void;
 }
@@ -16,7 +20,13 @@ const SLOTS: Array<{ id: SaveSlotId; label: string }> = [
   { id: 'slot3', label: '기록첩 3' },
 ];
 
-export const SaveSlotModal: React.FC<SaveSlotModalProps> = ({ currentState, onLoad, onClose }) => {
+export const SaveSlotModal: React.FC<SaveSlotModalProps> = ({
+  currentState,
+  battleCheckpoint,
+  onResumeCheckpoint,
+  onLoad,
+  onClose,
+}) => {
   const [, setTick] = useState(0);
   const saves = listSaves();
 
@@ -31,6 +41,27 @@ export const SaveSlotModal: React.FC<SaveSlotModalProps> = ({ currentState, onLo
         </div>
 
         <div style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {battleCheckpoint && onResumeCheckpoint && (
+            <div className="checkpoint-resume-card">
+              <div>
+                <strong style={{ fontFamily: 'var(--font-serif)', color: '#a8f0c8' }}>
+                  <Zap size={13} style={{ verticalAlign: 'middle' }} /> 진행 중 전장 자동 체크포인트
+                </strong>
+                <div style={{ fontSize: '0.78rem', color: '#d6eee0', marginTop: 2 }}>
+                  {getStageByChapter(battleCheckpoint.stageChapter).title} · 제 {battleCheckpoint.current.turn}턴 · 되감기 {battleCheckpoint.rewindsLeft}회 ({battleCheckpoint.savedAt})
+                </div>
+              </div>
+              <button
+                id="btn-resume-checkpoint-modal"
+                type="button"
+                className="btn-koei btn-koei-sm btn-koei-jade"
+                onClick={onResumeCheckpoint}
+              >
+                즉시 복구
+              </button>
+            </div>
+          )}
+
           {SLOTS.map(({ id, label }) => {
             const meta = saves.find((s) => s.slotId === id);
             return (
@@ -102,3 +133,5 @@ export const SaveSlotModal: React.FC<SaveSlotModalProps> = ({ currentState, onLo
     </div>
   );
 };
+
+export default SaveSlotModal;

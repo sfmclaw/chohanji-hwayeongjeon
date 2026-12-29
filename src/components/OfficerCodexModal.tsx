@@ -4,6 +4,7 @@ import { ALL_OFFICERS, FACTION_LABELS, UNIT_CLASS_LABELS } from '../data/officer
 import { COURT_RANK_MAP, getPromotedClassTitle } from '../data/progression';
 import { TREASURE_MAP } from '../data/treasures';
 import { getEffectiveStats } from '../engine/domesticEngine';
+import { computeCodexCompletionBonuses, type MetaProgressionState } from '../engine/metaEngine';
 import type { FactionId, KoeiStats, Officer, OfficerProgress, StatKey } from '../types/game';
 import { FullBodyStage } from './FullBodyStage';
 
@@ -11,6 +12,8 @@ interface OfficerCodexModalProps {
   initialOfficerId?: string;
   equippedTreasures?: Record<string, string>;
   officerProgress?: Record<string, OfficerProgress>;
+  meta?: MetaProgressionState;
+  recruitedIds?: string[];
   onClose: () => void;
 }
 
@@ -95,6 +98,8 @@ export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
   initialOfficerId = 'yuji',
   equippedTreasures = {},
   officerProgress = {},
+  meta,
+  recruitedIds = [],
   onClose,
 }) => {
   const [selectedId, setSelectedId] = useState(initialOfficerId);
@@ -102,6 +107,18 @@ export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
   const [genderFilter, setGenderFilter] = useState<'all' | 'female' | 'male'>('all');
   const [sortBy, setSortBy] = useState<'default' | StatKey>('default');
   const [query, setQuery] = useState('');
+
+  const unlockedSet = useMemo(
+    () => new Set([...(meta?.unlockedOfficerIds ?? []), ...recruitedIds]),
+    [meta?.unlockedOfficerIds, recruitedIds],
+  );
+  const completion = useMemo(
+    () =>
+      meta
+        ? computeCodexCompletionBonuses(meta, recruitedIds)
+        : null,
+    [meta, recruitedIds],
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -140,6 +157,31 @@ export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
             <X size={15} /> 닫기
           </button>
         </div>
+
+        {completion && (
+          <div id="codex-completion-bar" className="codex-completion-bar">
+            <div className="codex-comp-top">
+              <strong>
+                열전 수집률: {completion.totalUnlocked}/{completion.totalOfficers}인 ({Math.round((completion.totalUnlocked / completion.totalOfficers) * 100)}%) · 여걸 {completion.femaleUnlocked}/{completion.femaleTotal}인
+              </strong>
+              <div className="codex-comp-badges">
+                <span className={`comp-badge ${completion.tier20 ? 'done' : ''}`}>20인 초한명감(+2)</span>
+                <span className={`comp-badge ${completion.allHeroines ? 'done' : ''}`}>여걸24 군방록(+3·IF)</span>
+                <span className={`comp-badge ${completion.all40 ? 'done' : ''}`}>40인 영웅록(+5)</span>
+              </div>
+            </div>
+            <div className="camp-mini-bar">
+              <div
+                style={{
+                  width: `${Math.round((completion.totalUnlocked / completion.totalOfficers) * 100)}%`,
+                  background: completion.all40
+                    ? 'linear-gradient(90deg, #e6b84c, #ffe88a)'
+                    : 'linear-gradient(90deg, #3ea672, #7ee6b0)',
+                }}
+              />
+            </div>
+          </div>
+        )}
 
         <div className="codex-body">
           {/* 좌측 목록 & 필터 */}
@@ -207,8 +249,12 @@ export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
                 >
                   <img src={o.bustUrl} alt={o.name} loading="lazy" />
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontFamily: 'var(--font-serif)', fontWeight: 700, fontSize: '0.9rem' }}>
-                      {o.name} <span style={{ color: '#c2b296', fontSize: '0.76rem' }}>{o.hanja}</span>
+                    <div style={{ fontFamily: 'var(--font-serif)', fontWeight: 700, fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <span>{o.name}</span>
+                      <span style={{ color: '#c2b296', fontSize: '0.74rem' }}>{o.hanja}</span>
+                      {meta && unlockedSet.has(o.id) && (
+                        <span className="codex-unlocked-pill">해금</span>
+                      )}
                     </div>
                     <div style={{ fontSize: '0.72rem', color: '#c2b296', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {UNIT_CLASS_LABELS[o.unitClass]} · {o.traitName}
@@ -310,3 +356,5 @@ export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
     </div>
   );
 };
+
+export default OfficerCodexModal;
