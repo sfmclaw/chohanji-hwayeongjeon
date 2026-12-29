@@ -917,14 +917,17 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     if (!canvas || !wrap) return;
 
     const resize = () => {
-      const rect = wrap.getBoundingClientRect();
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = Math.max(260, Math.floor(rect.width));
-      const h = Math.max(240, Math.floor(rect.height));
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
+      const w = Math.max(260, Math.floor(wrap.clientWidth));
+      const h = Math.max(240, Math.floor(wrap.clientHeight));
+      const targetW = Math.floor(w * dpr);
+      const targetH = Math.floor(h * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
     };
     resize();
 
