@@ -29,8 +29,36 @@ export interface MoveAnimationState {
   fromY: number;
   toX: number;
   toY: number;
+  path?: Array<{ x: number; y: number }>;
+  side?: 'ally' | 'enemy';
   startTime: number;
   durationMs: number;
+}
+
+export interface EnemyMoveTrail {
+  uid: string;
+  path: Array<{ x: number; y: number }>;
+  attackedPos?: { x: number; y: number };
+}
+
+export interface NameplateLayoutItem {
+  uid: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  priority: number;
+}
+
+export interface NameplatePlacement {
+  uid: string;
+  anchorX: number;
+  anchorY: number;
+  drawX: number;
+  drawY: number;
+  w: number;
+  h: number;
+  displaced: boolean;
 }
 
 export interface ProjectileEffect {
@@ -55,6 +83,8 @@ export interface FloatingPopup {
   durationMs: number;
   scale?: number;
 }
+
+export type SkillRangeTone = 'attack' | 'stratagem_offense' | 'stratagem_support' | 'ultimate';
 
 export interface IsoRenderParams {
   ctx: CanvasRenderingContext2D;
@@ -85,6 +115,13 @@ export interface IsoRenderParams {
   showTerritory?: boolean;
   hoverTile?: { x: number; y: number } | null;
   roadSegments?: RoadSegment[];
+  // v2.6.0 타일별 행군 미리보기 · 사거리 하이라이트 · 적 턴 궤적 · 행동 적 강조
+  previewPath?: Array<{ x: number; y: number }> | null;
+  previewAttackTile?: { x: number; y: number } | null;
+  skillRangeKeys?: Set<string>;
+  skillRangeTone?: SkillRangeTone;
+  enemyMoveTrails?: EnemyMoveTrail[];
+  actingEnemyUid?: string | null;
 }
 
 export function getIsoOrigin(
@@ -101,6 +138,47 @@ export function getIsoOrigin(
   const originX = canvasW / 2 + camera.panX - (cx - cy) * halfW;
   const originY = canvasH / 2 + camera.panY - (cx + cy) * halfH + 16 * camera.zoom;
   return { originX, originY, halfW, halfH };
+}
+
+/**
+ * 특정 격자 좌표 (gx, gy, elev)를 화면 중앙에 정렬하기 위한 카메라 팬(panX, panY) 계산
+ */
+export function computeCameraPanForGrid(
+  gx: number,
+  gy: number,
+  elev: number,
+  zoom: number,
+  gridW = 12,
+  gridH = 10,
+): { panX: number; panY: number } {
+  const halfW = (BASE_TILE_W * zoom) / 2;
+  const halfH = (BASE_TILE_H * zoom) / 2;
+  const cx = (gridW - 1) / 2;
+  const cy = (gridH - 1) / 2;
+  return {
+    panX: (cx - cy - (gx - gy)) * halfW,
+    panY: (cx + cy - (gx + gy)) * halfH - 16 * zoom + elev * BASE_ELEV_STEP * zoom,
+  };
+}
+
+/**
+ * 맵이 화면 밖으로 완전히 벗어나지 않도록 소프트 패닝 경계 클램프
+ */
+export function clampCameraPan(
+  camera: IsoCamera,
+  canvasW: number,
+  canvasH: number,
+  gridW = 12,
+  gridH = 10,
+): { panX: number; panY: number } {
+  const mapHalfW = ((gridW + gridH) * (BASE_TILE_W * camera.zoom)) / 4;
+  const mapHalfH = ((gridW + gridH) * (BASE_TILE_H * camera.zoom)) / 4;
+  const maxPanX = Math.max(canvasW * 0.35, mapHalfW * 1.12);
+  const maxPanY = Math.max(canvasH * 0.35, mapHalfH * 1.12);
+  return {
+    panX: Math.max(-maxPanX, Math.min(maxPanX, camera.panX)),
+    panY: Math.max(-maxPanY, Math.min(maxPanY, camera.panY)),
+  };
 }
 
 export function gridToIsoScreen(
@@ -147,6 +225,153 @@ export function isoScreenToGrid(
     }
   }
   return null;
+}
+
+/**
+ * 2.5D 부대 메달리온 원형·군단 몸통 타원을 우선 판정한 뒤 바닥 마름모 타일을 판정하는 통합 히트 테스트
+ * (부대 초상 위쪽을 탭했을 때 뒤쪽 타일로 오이동하는 문제를 원천 차단)
+ */
+export function hitTestBattlefield(
+  sx: number,
+  sy: number,
+  units: TacticalUnit[],
+  camera: IsoCamera,
+  canvasW: number,
+  canvasH: number,
+  gridW = 12,
+  gridH = 10,
+  elevationGrid?: number[][],
+): { tile: { x: number; y: number } | null; unit: TacticalUnit | null } {
+  const alive = units
+    .filter((u) => u.hp > 0)
+    .sort((a, b) => (b.x + b.y) - (a.x + a.y));
+
+  const medR = Math.max(20, 21 * camera.zoom);
+  const bodyRx = Math.max(20, 26 * camera.zoom);
+  const bodyRy = Math.max(14, 18 * camera.zoom);
+
+  for (const u of alive) {
+    const elev = elevationGrid?.[u.y]?.[u.x] ?? 0;
+    const { x: cx, y: cy } = gridToIsoScreen(u.x, u.y, elev, camera, canvasW, canvasH, gridW, gridH);
+    const medY = cy - 23 * camera.zoom;
+    const distMed = Math.hypot(sx - cx, sy - medY);
+    if (distMed <= medR) {
+      return { tile: { x: u.x, y: u.y }, unit: u };
+    }
+    const dxBody = (sx - cx) / bodyRx;
+    const dyBody = (sy - (cy - 8 * camera.zoom)) / bodyRy;
+    if (dxBody * dxBody + dyBody * dyBody <= 1.0) {
+      return { tile: { x: u.x, y: u.y }, unit: u };
+    }
+  }
+
+  const tile = isoScreenToGrid(sx, sy, camera, canvasW, canvasH, gridW, gridH, elevationGrid);
+  if (!tile) return { tile: null, unit: null };
+  const occupant = alive.find((u) => u.x === tile.x && u.y === tile.y) ?? null;
+  return { tile, unit: occupant };
+}
+
+/**
+ * 화면 좌표상 겹치는 부대 이름표 박스를 결정론적으로 분산 배치 (밀집 교전 가독성 확보)
+ */
+export function deoverlapNameplates(items: NameplateLayoutItem[]): NameplatePlacement[] {
+  const sorted = [...items].sort((a, b) => {
+    if (b.priority !== a.priority) return b.priority - a.priority;
+    if (a.y !== b.y) return a.y - b.y;
+    return a.x - b.x;
+  });
+
+  const placed: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+  const results: NameplatePlacement[] = [];
+  const padX = 2;
+  const padY = 2;
+
+  const overlapsAny = (left: number, right: number, top: number, bottom: number) =>
+    placed.some((p) => !(right + padX <= p.left || left - padX >= p.right || bottom + padY <= p.top || top - padY >= p.bottom));
+
+  for (const item of sorted) {
+    let bestX = item.x;
+    let bestY = item.y;
+    const stepY = item.h + 4;
+    const stepX = Math.round(item.w * 0.56);
+
+    const candidates: Array<[number, number]> = [[0, 0]];
+    for (let ring = 1; ring <= 6; ring++) {
+      candidates.push([0, ring * stepY]);
+      candidates.push([0, -ring * stepY]);
+      candidates.push([ring * stepX, 0]);
+      candidates.push([-ring * stepX, 0]);
+      candidates.push([ring * stepX, ring * stepY * 0.5]);
+      candidates.push([-ring * stepX, ring * stepY * 0.5]);
+      candidates.push([ring * stepX, -ring * stepY * 0.5]);
+      candidates.push([-ring * stepX, -ring * stepY * 0.5]);
+    }
+
+    for (const [ox, oy] of candidates) {
+      const cx = item.x + ox;
+      const cy = item.y + oy;
+      const left = cx - item.w / 2;
+      const right = cx + item.w / 2;
+      const top = cy;
+      const bottom = cy + item.h;
+      if (!overlapsAny(left, right, top, bottom)) {
+        bestX = cx;
+        bestY = cy;
+        break;
+      }
+    }
+
+    placed.push({
+      left: bestX - item.w / 2,
+      right: bestX + item.w / 2,
+      top: bestY,
+      bottom: bestY + item.h,
+    });
+    const displaced = Math.hypot(bestX - item.x, bestY - item.y) > 4;
+    results.push({
+      uid: item.uid,
+      anchorX: item.x,
+      anchorY: item.y,
+      drawX: bestX,
+      drawY: bestY,
+      w: item.w,
+      h: item.h,
+      displaced,
+    });
+  }
+
+  return results;
+}
+
+function vectorToIsoDir(dx: number, dy: number): IsoDirection {
+  if (Math.abs(dx) >= Math.abs(dy)) {
+    return dx >= 0 ? 'SE' : 'NW';
+  }
+  return dy >= 0 ? 'SW' : 'NE';
+}
+
+function sampleMoveAnimState(
+  moveAnim: MoveAnimationState,
+  timeMs: number,
+  fallbackFacing: IsoDirection,
+): { gx: number; gy: number; facing: IsoDirection; bounceY: number; progress: number; segIndex: number } {
+  const path = moveAnim.path && moveAnim.path.length >= 2
+    ? moveAnim.path
+    : [{ x: moveAnim.fromX, y: moveAnim.fromY }, { x: moveAnim.toX, y: moveAnim.toY }];
+  const t = Math.min(1, Math.max(0, (timeMs - moveAnim.startTime) / Math.max(1, moveAnim.durationMs)));
+  const segCount = path.length - 1;
+  const scaled = t * segCount;
+  const segIndex = Math.min(segCount - 1, Math.floor(scaled));
+  const segT = scaled - segIndex;
+  const a = path[segIndex];
+  const b = path[segIndex + 1];
+  const gx = a.x + (b.x - a.x) * segT;
+  const gy = a.y + (b.y - a.y) * segT;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const facing = dx === 0 && dy === 0 ? fallbackFacing : vectorToIsoDir(dx, dy);
+  const bounceY = t < 1 ? Math.sin(segT * Math.PI) * 3.4 : 0;
+  return { gx, gy, facing, bounceY, progress: t, segIndex };
 }
 
 const TERRAIN_FALLBACK: Record<
@@ -796,18 +1021,45 @@ function drawUnitSprite(
   isDualPartner: boolean,
   timeMs: number,
   portraitCache: Map<string, HTMLImageElement>,
+  facingOverride?: IsoDirection,
+  bounceY = 0,
+  isActingEnemy = false,
 ) {
   const off = OFFICER_MAP[unit.officerId];
   if (!off) return;
+  const effectiveFacing = facingOverride ?? unit.isoFacing;
   const done = unit.side === 'ally' && unit.hasActed;
-  const bob = done ? 0 : Math.sin(timeMs * 0.0042 + unit.x * 1.1 + unit.y) * 1.8 * zoom;
+  const idleBob = done ? 0 : Math.sin(timeMs * 0.0042 + unit.x * 1.1 + unit.y) * 1.8 * zoom;
+  const bob = idleBob - bounceY * zoom;
   const isChu = off.faction === 'chu';
   const bodyColor = unit.side === 'ally' ? '#2c7894' : '#a83426';
   const accentColor = unit.side === 'ally' ? '#8be2f6' : '#ffad85';
-  const rimColor = isSelected || isPreviewTarget ? '#ffea9c' : isDualPartner ? '#f29bc0' : unit.side === 'ally' ? '#7cd8ee' : '#ff7961';
+  const rimColor = isActingEnemy
+    ? '#ffdf78'
+    : isSelected || isPreviewTarget
+      ? '#ffea9c'
+      : isDualPartner
+        ? '#f29bc0'
+        : unit.side === 'ally'
+          ? '#7cd8ee'
+          : '#ff7961';
 
   ctx.save();
   if (done) ctx.globalAlpha = 0.65;
+
+  // 순차 행동 중인 적 부대 발밑 강렬한 주홍 파동 링
+  if (isActingEnemy) {
+    const pulse = (Math.sin(timeMs * 0.012) + 1) * 0.5;
+    ctx.save();
+    ctx.globalAlpha = 1;
+    drawDiamond(ctx, cx, cy, halfW * (0.98 + pulse * 0.12), halfH * (0.98 + pulse * 0.12));
+    ctx.fillStyle = `rgba(255, 86, 60, ${0.22 + pulse * 0.2})`;
+    ctx.fill();
+    ctx.strokeStyle = '#ffdf7a';
+    ctx.lineWidth = Math.max(2.2, 3.2 * zoom);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   // 발밑 타원 진형 그림자
   ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
@@ -816,10 +1068,10 @@ function drawUnitSprite(
   ctx.fill();
 
   // 방향 방위 화살표
-  drawFacingArc(ctx, cx, cy, halfW, halfH, unit.isoFacing, zoom, unit.side);
+  drawFacingArc(ctx, cx, cy, halfW, halfH, effectiveFacing, zoom, unit.side);
 
   // 다열 군단 병사 진형
-  drawArmyFormation(ctx, cx, cy, zoom, off.unitClass, bodyColor, accentColor, unit.isoFacing);
+  drawArmyFormation(ctx, cx, cy - bounceY * 0.6 * zoom, zoom, off.unitClass, bodyColor, accentColor, effectiveFacing);
 
   // 높은 수직 대군기 (좌상단, 바람에 나부끼는 펄럭임)
   const medR = 17.5 * zoom;
@@ -924,27 +1176,191 @@ function drawUnitSprite(
     ctx.fillText(labelMap[statusKeys[0]] ?? '!', cx + 17 * zoom, medY - medR + 4.5 * zoom);
   }
 
-  // 하단 삼국지 14풍 고급 칠기 명패 + 실병력 게이지
-  ctx.globalAlpha = 1;
-  const barW = Math.max(52, 64 * zoom);
-  const barH = Math.max(13, 16 * zoom);
-  const bx = cx - barW / 2;
-  const by = cy + 9 * zoom;
-  ctx.fillStyle = 'rgba(14, 10, 7, 0.92)';
+  ctx.restore();
+}
+
+/**
+ * 행군 중 발밑 황토 먼지 입자 연출
+ */
+function drawMarchDustPuffs(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<{ x: number; y: number }>,
+  zoom: number,
+  timeMs: number,
+) {
+  ctx.save();
+  for (let i = 0; i < pts.length; i++) {
+    const pt = pts[i];
+    const phase = ((timeMs * 0.008 + i * 0.7) % 1);
+    const radius = (4 + phase * 11) * zoom;
+    const alpha = (1 - phase) * 0.48;
+    ctx.fillStyle = `rgba(222, 198, 152, ${alpha.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(
+      pt.x + Math.sin(i * 3.1 + timeMs * 0.01) * 5 * zoom,
+      pt.y + 4 * zoom - phase * 6 * zoom,
+      radius,
+      radius * 0.56,
+      0,
+      0,
+      Math.PI * 2,
+    );
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * 타일 중심을 따라 꺾이는 점선 행군 궤적 화살표 (미리보기 / 이동 중 잔상 / 직전 적군 기동 흔적 공용)
+ */
+function drawTilePathLine(
+  ctx: CanvasRenderingContext2D,
+  pts: Array<{ x: number; y: number }>,
+  color: string,
+  headColor: string,
+  zoom: number,
+  timeMs: number,
+  opts?: { dashed?: boolean; lineWidth?: number; showStartRing?: boolean; showEndRing?: boolean; opacity?: number },
+) {
+  if (pts.length < 2) return;
+  const dashed = opts?.dashed ?? true;
+  const lineWidth = opts?.lineWidth ?? Math.max(2.6, 4.4 * zoom);
+  const opacity = opts?.opacity ?? 1;
+
+  ctx.save();
+  ctx.globalAlpha = opacity;
+
+  if (opts?.showStartRing) {
+    const s = pts[0];
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.4, 2.2 * zoom);
+    ctx.beginPath();
+    ctx.ellipse(s.x, s.y, 13 * zoom, 6.5 * zoom, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.strokeStyle = 'rgba(16, 10, 6, 0.55)';
+  ctx.lineWidth = lineWidth + 2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y - 3 * zoom);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i].x, pts[i].y - 3 * zoom);
+  }
+  ctx.stroke();
+
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  if (dashed) {
+    ctx.setLineDash([8 * zoom, 5 * zoom]);
+    ctx.lineDashOffset = -(timeMs * 0.028 * zoom);
+  }
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y - 3 * zoom);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i].x, pts[i].y - 3 * zoom);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 끝점 화살촉
+  const prev = pts[pts.length - 2];
+  const end = pts[pts.length - 1];
+  const ang = Math.atan2(end.y - prev.y, end.x - prev.x);
+  ctx.save();
+  ctx.translate(end.x, end.y - 3 * zoom);
+  ctx.rotate(ang);
+  ctx.fillStyle = headColor;
+  ctx.strokeStyle = '#18100a';
+  ctx.lineWidth = Math.max(1, 1.3 * zoom);
+  const sz = Math.max(7, 9 * zoom);
+  ctx.beginPath();
+  ctx.moveTo(sz, 0);
+  ctx.lineTo(-sz * 0.75, -sz * 0.7);
+  ctx.lineTo(-sz * 0.3, 0);
+  ctx.lineTo(-sz * 0.75, sz * 0.7);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  if (opts?.showEndRing) {
+    ctx.strokeStyle = headColor;
+    ctx.lineWidth = Math.max(1.8, 2.6 * zoom);
+    ctx.beginPath();
+    ctx.ellipse(end.x, end.y, 18 * zoom, 9 * zoom, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * 최상단 유닛 HUD 레이어에 그려지는 고급 칠기 명패 + 실병력 게이지 + 미행동 발광 점
+ */
+function drawUnitNameplate(
+  ctx: CanvasRenderingContext2D,
+  unit: TacticalUnit,
+  placement: NameplatePlacement,
+  zoom: number,
+  isSelected: boolean,
+  isPreviewTarget: boolean,
+  isActingEnemy: boolean,
+  timeMs: number,
+) {
+  const off = OFFICER_MAP[unit.officerId];
+  if (!off) return;
+  const { drawX, drawY, w: barW, h: barH, anchorX, anchorY, displaced } = placement;
+  const bx = drawX - barW / 2;
+  const by = drawY;
+
+  ctx.save();
+  // 분산 배치되어 유닛 원래 위치와 어긋난 경우 얇은 지시선(leader line) 연결
+  if (displaced) {
+    ctx.strokeStyle = isSelected || isPreviewTarget ? 'rgba(255, 224, 130, 0.85)' : 'rgba(218, 192, 138, 0.52)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(anchorX, anchorY + 2);
+    ctx.lineTo(drawX, by);
+    ctx.stroke();
+  }
+
+  const borderCol = isActingEnemy || isSelected
+    ? '#ffe28a'
+    : isPreviewTarget
+      ? '#ff8570'
+      : unit.side === 'ally'
+        ? '#6bc6df'
+        : '#e05845';
+
+  ctx.fillStyle = isSelected || isPreviewTarget || isActingEnemy ? 'rgba(18, 12, 8, 0.96)' : 'rgba(14, 10, 7, 0.91)';
   ctx.fillRect(bx, by, barW, barH);
-  ctx.strokeStyle = isSelected ? '#ffdf88' : unit.side === 'ally' ? '#6bc6df' : '#e05845';
-  ctx.lineWidth = Math.max(0.9, 1.2 * zoom);
+  ctx.strokeStyle = borderCol;
+  ctx.lineWidth = isSelected || isPreviewTarget || isActingEnemy ? 1.7 : Math.max(0.9, 1.15 * zoom);
   ctx.strokeRect(bx, by, barW, barH);
 
   const hpPct = Math.max(0, Math.min(1, unit.hp / Math.max(1, unit.maxHp)));
   ctx.fillStyle = unit.side === 'ally' ? '#49c272' : '#df503e';
-  ctx.fillRect(bx + 1, by + barH - 4 * zoom, (barW - 2) * hpPct, Math.max(2, 3 * zoom));
+  ctx.fillRect(bx + 1, by + barH - Math.max(3, 3.2 * zoom), (barW - 2) * hpPct, Math.max(2, 2.8 * zoom));
 
-  ctx.fillStyle = '#fff6de';
-  ctx.font = `700 ${Math.max(7.5, Math.round(9 * zoom))}px "Noto Sans KR", sans-serif`;
+  const readyAlly = unit.side === 'ally' && !unit.hasActed;
+  if (readyAlly) {
+    const glow = 0.65 + Math.sin(timeMs * 0.008) * 0.35;
+    ctx.fillStyle = `rgba(110, 240, 212, ${glow.toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(bx + 5.5, by + barH * 0.42, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = unit.side === 'ally' && unit.hasActed ? '#b9ad97' : '#fff6de';
+  const fontSize = Math.max(8, Math.min(11, Math.round(9.4 * Math.max(0.85, zoom))));
+  ctx.font = `700 ${fontSize}px "Noto Sans KR", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  ctx.fillText(`${off.name.slice(0, 3)} ${Math.round(unit.hp).toLocaleString()}`, cx, by + 2 * zoom);
+  const textCenterX = readyAlly ? drawX + 3 : drawX;
+  const label = `${off.name.slice(0, 3)} ${Math.round(unit.hp).toLocaleString()}`;
+  ctx.fillText(label, textCenterX, by + 1.5, barW - (readyAlly ? 11 : 4));
   ctx.restore();
 }
 
@@ -1020,6 +1436,12 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
     showTerritory = true,
     hoverTile = null,
     roadSegments,
+    previewPath = null,
+    previewAttackTile = null,
+    skillRangeKeys,
+    skillRangeTone = 'attack',
+    enemyMoveTrails,
+    actingEnemyUid = null,
   } = params;
 
   const gridH = grid.length;
@@ -1198,6 +1620,25 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
         ctx.stroke();
         ctx.restore();
       }
+      if (skillRangeKeys && skillRangeKeys.has(key)) {
+        const rangeColors =
+          skillRangeTone === 'stratagem_offense'
+            ? { fill: 'rgba(244, 128, 48, 0.24)', stroke: 'rgba(255, 178, 92, 0.78)' }
+            : skillRangeTone === 'stratagem_support'
+              ? { fill: 'rgba(72, 212, 134, 0.22)', stroke: 'rgba(138, 245, 182, 0.78)' }
+              : skillRangeTone === 'ultimate'
+                ? { fill: 'rgba(246, 198, 72, 0.25)', stroke: 'rgba(255, 232, 138, 0.85)' }
+                : { fill: 'rgba(226, 78, 56, 0.16)', stroke: 'rgba(255, 152, 132, 0.65)' };
+        drawDiamond(ctx, cx, cy, halfW - 2.2, halfH - 1.2);
+        ctx.fillStyle = rangeColors.fill;
+        ctx.fill();
+        ctx.save();
+        ctx.setLineDash([5, 3]);
+        ctx.strokeStyle = rangeColors.stroke;
+        ctx.lineWidth = Math.max(1.1, 1.5 * camera.zoom);
+        ctx.stroke();
+        ctx.restore();
+      }
       if (reachableKeys.has(key)) {
         drawDiamond(ctx, cx, cy, halfW - 1.8, halfH - 1);
         ctx.fillStyle = 'rgba(84, 212, 240, 0.34)';
@@ -1213,6 +1654,12 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
         ctx.fill();
         ctx.strokeStyle = '#ff9d8a';
         ctx.lineWidth = Math.max(1.5, 2.4 * camera.zoom);
+        ctx.stroke();
+      }
+      if (previewAttackTile && previewAttackTile.x === x && previewAttackTile.y === y) {
+        drawDiamond(ctx, cx, cy, halfW - 1.2, halfH - 0.6);
+        ctx.strokeStyle = '#ffdf78';
+        ctx.lineWidth = Math.max(2, 2.8 * camera.zoom);
         ctx.stroke();
       }
       if (hoverTile && hoverTile.x === x && hoverTile.y === y) {
@@ -1277,18 +1724,133 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
     }
   }
 
+  // 7-a) 직전 적군 턴 기동 궤적 잔상 (반투명 주홍 점선 화살표 + 출발지 링)
+  if (enemyMoveTrails && enemyMoveTrails.length > 0) {
+    for (const trail of enemyMoveTrails) {
+      if (trail.path.length >= 2) {
+        const pts = trail.path.map((p) =>
+          gridToIsoScreen(p.x, p.y, elevationGrid[p.y]?.[p.x] ?? 0, camera, canvasW, canvasH, gridW, gridH),
+        );
+        drawTilePathLine(ctx, pts, 'rgba(255, 118, 92, 0.72)', '#ff8d75', camera.zoom, timeMs, {
+          dashed: true,
+          lineWidth: Math.max(2, 3.2 * camera.zoom),
+          showStartRing: true,
+          opacity: 0.72,
+        });
+      }
+      if (trail.attackedPos && trail.path.length >= 1) {
+        const endTile = trail.path[trail.path.length - 1];
+        const aPt = gridToIsoScreen(
+          endTile.x,
+          endTile.y,
+          elevationGrid[endTile.y]?.[endTile.x] ?? 0,
+          camera,
+          canvasW,
+          canvasH,
+          gridW,
+          gridH,
+        );
+        const tPt = gridToIsoScreen(
+          trail.attackedPos.x,
+          trail.attackedPos.y,
+          elevationGrid[trail.attackedPos.y]?.[trail.attackedPos.x] ?? 0,
+          camera,
+          canvasW,
+          canvasH,
+          gridW,
+          gridH,
+        );
+        drawTilePathLine(ctx, [aPt, tPt], 'rgba(255, 182, 92, 0.75)', '#ffd978', camera.zoom, timeMs, {
+          dashed: true,
+          lineWidth: Math.max(1.6, 2.5 * camera.zoom),
+          opacity: 0.65,
+        });
+      }
+    }
+  }
+
+  // 7-b) 이동 중인 부대의 지나온 타일 경로 발광 선 & 황토 먼지 입자
+  let activeMoveSample: ReturnType<typeof sampleMoveAnimState> | null = null;
+  if (moveAnim) {
+    activeMoveSample = sampleMoveAnimState(moveAnim, timeMs, 'SE');
+    const animPath = moveAnim.path && moveAnim.path.length >= 2
+      ? moveAnim.path
+      : [{ x: moveAnim.fromX, y: moveAnim.fromY }, { x: moveAnim.toX, y: moveAnim.toY }];
+    const traversedPts: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i <= activeMoveSample.segIndex && i < animPath.length; i++) {
+      const p = animPath[i];
+      traversedPts.push(
+        gridToIsoScreen(p.x, p.y, elevationGrid[p.y]?.[p.x] ?? 0, camera, canvasW, canvasH, gridW, gridH),
+      );
+    }
+    const currElev = elevationGrid[Math.round(activeMoveSample.gy)]?.[Math.round(activeMoveSample.gx)] ?? 0;
+    const currPt = gridToIsoScreen(
+      activeMoveSample.gx,
+      activeMoveSample.gy,
+      currElev,
+      camera,
+      canvasW,
+      canvasH,
+      gridW,
+      gridH,
+    );
+    traversedPts.push(currPt);
+    const trailCol = moveAnim.side === 'enemy' ? 'rgba(255, 128, 96, 0.88)' : 'rgba(130, 238, 255, 0.88)';
+    const trailHead = moveAnim.side === 'enemy' ? '#ff9d82' : '#fff0b3';
+    drawTilePathLine(ctx, traversedPts, trailCol, trailHead, camera.zoom, timeMs, {
+      dashed: false,
+      lineWidth: Math.max(2.6, 4.2 * camera.zoom),
+      showStartRing: true,
+    });
+    drawMarchDustPuffs(ctx, traversedPts.slice(-3), camera.zoom, timeMs);
+  }
+
+  // 7-c) 부대 스프라이트 + 최상단 명패 배치 정보 수집
+  const nameplateInputs: Array<{
+    item: NameplateLayoutItem;
+    unit: TacticalUnit;
+    isActingEnemy: boolean;
+  }> = [];
+
   for (const u of units) {
     if (u.hp <= 0) continue;
     let gx = u.x;
     let gy = u.y;
-    if (moveAnim && moveAnim.uid === u.uid) {
-      const t = Math.min(1, Math.max(0, (timeMs - moveAnim.startTime) / moveAnim.durationMs));
-      const ease = 1 - Math.pow(1 - t, 3);
-      gx = moveAnim.fromX + (moveAnim.toX - moveAnim.fromX) * ease;
-      gy = moveAnim.fromY + (moveAnim.toY - moveAnim.fromY) * ease;
+    let facingOverride: IsoDirection | undefined;
+    let bounceY = 0;
+    if (moveAnim && moveAnim.uid === u.uid && activeMoveSample) {
+      gx = activeMoveSample.gx;
+      gy = activeMoveSample.gy;
+      facingOverride = activeMoveSample.facing;
+      bounceY = activeMoveSample.bounceY;
     }
     const elev = elevationGrid[Math.round(gy)]?.[Math.round(gx)] ?? 0;
     const { x: cx, y: cy } = gridToIsoScreen(gx, gy, elev, camera, canvasW, canvasH, gridW, gridH);
+    const isActingEnemy = actingEnemyUid === u.uid;
+
+    const barW = Math.max(58, Math.round(70 * Math.max(0.82, camera.zoom)));
+    const barH = Math.max(15, Math.round(17 * Math.max(0.86, camera.zoom)));
+    const priority =
+      isActingEnemy ? 100
+        : u.uid === selectedUid ? 90
+          : u.uid === previewTargetUid ? 85
+            : u.boss ? 70
+              : u.side === 'ally' && !u.hasActed ? 55
+                : u.side === 'ally' ? 40
+                  : 30;
+    nameplateInputs.push({
+      unit: u,
+      isActingEnemy,
+      item: {
+        uid: u.uid,
+        x: cx,
+        y: cy + Math.max(10, 11 * camera.zoom),
+        w: barW,
+        h: barH,
+        priority,
+      },
+    });
+
     items.push({
       depth: gx + gy + 0.18,
       draw: () => {
@@ -1311,6 +1873,9 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
           dualPartnerUids.has(u.uid),
           timeMs,
           portraitCache,
+          facingOverride,
+          bounceY,
+          isActingEnemy,
         );
       },
     });
@@ -1319,7 +1884,7 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
   items.sort((a, b) => a.depth - b.depth);
   for (const item of items) item.draw();
 
-  // 8) 진군·공격 예측 궤적 화살표
+  // 8) 진군(BFS 타일별 경로)·공격 예측 궤적 화살표
   const selectedUnit = selectedUid ? units.find((u) => u.uid === selectedUid && u.hp > 0) : null;
   if (selectedUnit && selectedUnit.side === 'ally') {
     const startPt = gridToIsoScreen(
@@ -1347,6 +1912,24 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
         );
         drawMarchArrow(ctx, startPt, endPt, true, camera.zoom, timeMs);
       }
+    } else if (previewPath && previewPath.length >= 2) {
+      const pts = previewPath.map((p) =>
+        gridToIsoScreen(p.x, p.y, elevationGrid[p.y]?.[p.x] ?? 0, camera, canvasW, canvasH, gridW, gridH),
+      );
+      const dest = previewPath[previewPath.length - 1];
+      const dPt = pts[pts.length - 1];
+      drawDiamond(ctx, dPt.x, dPt.y, halfW - 1.5, halfH - 0.8);
+      ctx.fillStyle = 'rgba(255, 224, 118, 0.24)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffea96';
+      ctx.lineWidth = Math.max(2, 2.8 * camera.zoom);
+      ctx.stroke();
+      drawTilePathLine(ctx, pts, 'rgba(255, 228, 132, 0.94)', '#ffe88c', camera.zoom, timeMs, {
+        dashed: true,
+        lineWidth: Math.max(2.6, 4.4 * camera.zoom),
+        showStartRing: true,
+        showEndRing: dest.x !== selectedUnit.x || dest.y !== selectedUnit.y,
+      });
     } else if (hoverTile && reachableKeys.has(`${hoverTile.x},${hoverTile.y}`) && (hoverTile.x !== selectedUnit.x || hoverTile.y !== selectedUnit.y)) {
       const endPt = gridToIsoScreen(
         hoverTile.x,
@@ -1412,6 +1995,26 @@ export function renderIsometricBattlefield(params: IsoRenderParams) {
 
   // 10) 실시간 운무 & 기후 입자 (전장 위 분위기 완성)
   drawAtmosphericCloudsAndParticles(ctx, canvasW, canvasH, theme, timeMs);
+
+  // 10.5) 최상단 유닛 명패·실병력 게이지 HUD 패스 (성채/산악/운무 뒤 가림 방지 & 충돌 분산)
+  const placements = deoverlapNameplates(nameplateInputs.map((n) => n.item));
+  const byUid = new Map(nameplateInputs.map((n) => [n.unit.uid, n]));
+  // 낮은 우선순위 -> 높은 우선순위 순으로 그려 선택·타겟·행동 중 적 명패가 항상 맨 앞에 오게 함
+  for (let i = placements.length - 1; i >= 0; i--) {
+    const pl = placements[i];
+    const info = byUid.get(pl.uid);
+    if (!info) continue;
+    drawUnitNameplate(
+      ctx,
+      info.unit,
+      pl,
+      camera.zoom,
+      info.unit.uid === selectedUid,
+      info.unit.uid === previewTargetUid,
+      info.isActingEnemy,
+      timeMs,
+    );
+  }
 
   // 11) 플로팅 데미지 · EXP · LEVEL UP! 팝업
   for (const pop of popups) {

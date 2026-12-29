@@ -80,13 +80,16 @@ import {
   consumeTurnFood,
   executeDualBondSkill,
   executeUltimateSkill,
+  findMovePath,
   getAiTacticalProfile,
   getAttackAngleRelation,
   getAvailableDualSkills,
   getClassMatchupMult,
+  getRangeDiamondTiles,
   getReachableTiles,
   grantUnitExp,
   initBattleUnits,
+  planEnemyTurnSteps,
   resolveBasicAttack,
   runEnemyTurnAll,
   spawnTurnReinforcements,
@@ -100,7 +103,13 @@ import {
   resetTutorialState,
   saveTutorialState,
 } from '../src/engine/tutorialEngine';
-import { gridToIsoScreen, isoScreenToGrid } from '../src/renderer/isometricRenderer';
+import {
+  computeCameraPanForGrid,
+  deoverlapNameplates,
+  gridToIsoScreen,
+  hitTestBattlefield,
+  isoScreenToGrid,
+} from '../src/renderer/isometricRenderer';
 import { ALL_MAP_ASSET_KEYS } from '../src/renderer/mapAssetLoader';
 import {
   buildOuterSkirtTiles,
@@ -1192,6 +1201,113 @@ describe('《초한지 화영전》 v2.5.0 실음원 BGM/SFX · 비디오 컷신
   });
 });
 
+describe('v2.6.0 타일별 행군 경로 · 적 순차 플래너 · 카메라 추적 · 메달리온 히트테스트 · 명패 분산 검증', () => {
+  it('findMovePath가 하천 장애물을 우회하고 모든 연속 좌표의 맨해튼 거리가 1이다', () => {
+    const grid = Array.from({ length: 6 }, () => Array.from({ length: 6 }, () => 'plain' as const));
+    // 중앙을 가로막는 하천 (x=2, y=1..4) -> y=0으로 우회해야 함
+    (grid as string[][])[1][2] = 'river';
+    (grid as string[][])[2][2] = 'river';
+    (grid as string[][])[3][2] = 'river';
 
+    const unit = initBattleUnits(TUTORIAL_SKIRMISH_STAGE, 'chu', 'koei', 50, {}, 0)[0];
+    const testUnit = { ...unit, x: 1, y: 1 };
+    const path = findMovePath(testUnit, 3, 1, [testUnit], grid);
 
+    expect(path[0]).toEqual({ x: 1, y: 1 });
+    expect(path[path.length - 1]).toEqual({ x: 3, y: 1 });
+    expect(path.length).toBeGreaterThanOrEqual(5); // 직선(3칸)이 아니라 (1,0)->(2,0)->(3,0) 우회
+    for (let i = 1; i < path.length; i++) {
+      const dist = Math.abs(path[i].x - path[i - 1].x) + Math.abs(path[i].y - path[i - 1].y);
+      expect(dist).toBe(1);
+      expect(grid[path[i].y][path[i].x]).not.toBe('river');
+    }
+  });
 
+  it('planEnemyTurnSteps가 스텝별 BFS 경로와 스냅샷을 제공하고 runEnemyTurnAll과 완전히 동일한 결과를 낸다', () => {
+    const stage = CAMPAIGN_STAGES[0];
+    const elev = stage.elevationGrid ?? deriveElevationGrid(stage.grid);
+    const units = initBattleUnits(stage, 'chu', 'koei', 60, {}, 0);
+
+    const planned = planEnemyTurnSteps(units, stage.grid, {}, {}, elev, 'koei', () => 0.42);
+    const direct = runEnemyTurnAll(units, stage.grid, {}, {}, elev, 'koei', () => 0.42);
+
+    expect(planned.steps.length).toBeGreaterThan(0);
+    expect(planned.nextUnits).toEqual(direct.nextUnits);
+    expect(planned.nextGrid).toEqual(direct.nextGrid);
+    expect(planned.logs).toEqual(direct.logs);
+
+    for (const step of planned.steps) {
+      expect(step.path[0]).toEqual({ x: step.fromX, y: step.fromY });
+      expect(step.path[step.path.length - 1]).toEqual({ x: step.toX, y: step.toY });
+      for (let i = 1; i < step.path.length; i++) {
+        const d = Math.abs(step.path[i].x - step.path[i - 1].x) + Math.abs(step.path[i].y - step.path[i - 1].y);
+        expect(d).toBe(1);
+      }
+      expect(step.unitsAfterStep.length).toBe(units.length);
+    }
+  });
+
+  it('computeCameraPanForGrid가 임의 좌표(고지대 포함)를 캔버스 정중앙에 정확히 정렬한다', () => {
+    const canvasW = 390;
+    const canvasH = 480;
+    const zoom = 0.68;
+    const samples: Array<[number, number, number]> = [
+      [0, 8, 2],
+      [5, 4, 1],
+      [11, 1, 0],
+    ];
+    for (const [gx, gy, elev] of samples) {
+      const pan = computeCameraPanForGrid(gx, gy, elev, zoom, 12, 10);
+      const pos = gridToIsoScreen(gx, gy, elev, { panX: pan.panX, panY: pan.panY, zoom }, canvasW, canvasH, 12, 10);
+      expect(Math.abs(pos.x - canvasW / 2)).toBeLessThan(0.5);
+      expect(Math.abs(pos.y - canvasH / 2)).toBeLessThan(0.5);
+    }
+  });
+
+  it('hitTestBattlefield가 바닥 마름모 위쪽 초상 메달리온 탭 시 뒤 타일이 아닌 해당 유닛을 반환한다', () => {
+    const stage = CAMPAIGN_STAGES[0];
+    const elev = stage.elevationGrid ?? deriveElevationGrid(stage.grid);
+    const units = initBattleUnits(stage, 'chu', 'koei', 60, {}, 0);
+    const target = units.find((u) => u.side === 'enemy')!;
+    const cam = { panX: 0, panY: 0, zoom: 0.68 };
+    const unitPt = gridToIsoScreen(target.x, target.y, elev[target.y]?.[target.x] ?? 0, cam, 390, 480, 12, 10);
+
+    // 초상 메달리온 정중앙(cy - 23 * zoom)을 탭
+    const hit = hitTestBattlefield(unitPt.x, unitPt.y - 23 * cam.zoom, units, cam, 390, 480, 12, 10, elev);
+    expect(hit.unit?.uid).toBe(target.uid);
+    expect(hit.tile).toEqual({ x: target.x, y: target.y });
+  });
+
+  it('deoverlapNameplates가 동일 좌표에 밀집한 부대 이름표 박스 겹침을 완전히 해소한다', () => {
+    const items = [0, 1, 2, 3, 4].map((idx) => ({
+      uid: `u_${idx}`,
+      x: 200,
+      y: 220 + idx * 4,
+      w: 64,
+      h: 16,
+      priority: idx === 0 ? 90 : 30,
+    }));
+    const placed = deoverlapNameplates(items);
+    expect(placed).toHaveLength(5);
+
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i];
+        const b = placed[j];
+        const overlapX = Math.abs(a.drawX - b.drawX) < (a.w + b.w) / 2;
+        const overlapY = !(a.drawY + a.h <= b.drawY || b.drawY + b.h <= a.drawY);
+        expect(overlapX && overlapY).toBe(false);
+      }
+    }
+  });
+
+  it('getRangeDiamondTiles가 경계 내 맨해튼 사거리 마름모 타일을 정확히 반환한다', () => {
+    const range2 = getRangeDiamondTiles(0, 0, 1, 2, 12, 10);
+    expect(range2.has('0,0')).toBe(false);
+    expect(range2.has('1,0')).toBe(true);
+    expect(range2.has('0,2')).toBe(true);
+    expect(range2.has('1,1')).toBe(true);
+    expect(range2.has('2,1')).toBe(false);
+    expect(range2.size).toBe(5);
+  });
+});

@@ -283,17 +283,24 @@ export function manhattan(ax: number, ay: number, bx: number, by: number): numbe
 }
 
 /**
- * BFS 이동 가능 타일 계산 (지형 비용 + 전직/군마 이동력 + 적 ZOC, 검희는 ZOC 돌파)
+ * BFS 이동 가능 타일 · 비용 · 부모 노드 맵 계산 (지형 비용 + 전직/군마 이동력 + 적 ZOC, 검희는 ZOC 돌파)
  */
-export function getReachableTiles(
+export function getReachablePathMap(
   unit: TacticalUnit,
   units: TacticalUnit[],
   grid: TerrainType[][],
   officerProgressMap?: Record<string, OfficerProgress>,
-): Array<{ x: number; y: number }> {
+): {
+  reachable: Array<{ x: number; y: number }>;
+  costMap: Map<string, number>;
+  parentMap: Map<string, string>;
+} {
+  const startKey = `${unit.x},${unit.y}`;
   const off = OFFICER_MAP[unit.officerId];
+  const costMap = new Map<string, number>([[startKey, 0]]);
+  const parentMap = new Map<string, string>();
   if (!off || unit.statuses.frozen || unit.statuses.confused) {
-    return [{ x: unit.x, y: unit.y }];
+    return { reachable: [{ x: unit.x, y: unit.y }], costMap, parentMap };
   }
   const h = grid.length;
   const w = grid[0].length;
@@ -325,14 +332,14 @@ export function getReachableTiles(
     }
   }
 
-  const bestCost = new Map<string, number>();
-  bestCost.set(`${unit.x},${unit.y}`, 0);
   const queue: Array<{ x: number; y: number; cost: number }> = [{ x: unit.x, y: unit.y, cost: 0 }];
   const reachable: Array<{ x: number; y: number }> = [{ x: unit.x, y: unit.y }];
+  const reachableSet = new Set<string>([startKey]);
 
   while (queue.length > 0) {
     const curr = queue.shift()!;
-    if (!ignoreZoc && (curr.x !== unit.x || curr.y !== unit.y) && zocSet.has(`${curr.x},${curr.y}`)) {
+    const currKey = `${curr.x},${curr.y}`;
+    if (!ignoreZoc && (curr.x !== unit.x || curr.y !== unit.y) && zocSet.has(currKey)) {
       continue;
     }
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -351,17 +358,95 @@ export function getReachableTiles(
       const newCost = curr.cost + stepCost;
       if (newCost > maxMove) continue;
 
-      const prev = bestCost.get(key);
+      const prev = costMap.get(key);
       if (prev === undefined || newCost < prev) {
-        bestCost.set(key, newCost);
+        costMap.set(key, newCost);
+        parentMap.set(key, currKey);
         queue.push({ x: nx, y: ny, cost: newCost });
-        if (!occupiedByAlly.has(key)) {
+        if (!occupiedByAlly.has(key) && !reachableSet.has(key)) {
+          reachableSet.add(key);
           reachable.push({ x: nx, y: ny });
         }
       }
     }
   }
-  return reachable;
+  return { reachable, costMap, parentMap };
+}
+
+/**
+ * BFS 이동 가능 타일 계산 (기존 API 100% 호환)
+ */
+export function getReachableTiles(
+  unit: TacticalUnit,
+  units: TacticalUnit[],
+  grid: TerrainType[][],
+  officerProgressMap?: Record<string, OfficerProgress>,
+): Array<{ x: number; y: number }> {
+  return getReachablePathMap(unit, units, grid, officerProgressMap).reachable;
+}
+
+/**
+ * parentMap 역추적을 통한 타일별 실제 직교 행군 경로 복원
+ */
+export function findMovePath(
+  unit: TacticalUnit,
+  targetX: number,
+  targetY: number,
+  units: TacticalUnit[],
+  grid: TerrainType[][],
+  officerProgressMap?: Record<string, OfficerProgress>,
+): Array<{ x: number; y: number }> {
+  if (unit.x === targetX && unit.y === targetY) {
+    return [{ x: unit.x, y: unit.y }];
+  }
+  const { parentMap, costMap } = getReachablePathMap(unit, units, grid, officerProgressMap);
+  const startKey = `${unit.x},${unit.y}`;
+  const targetKey = `${targetX},${targetY}`;
+  if (!costMap.has(targetKey)) {
+    return [{ x: unit.x, y: unit.y }];
+  }
+  const path: Array<{ x: number; y: number }> = [];
+  let cursor: string | undefined = targetKey;
+  const visited = new Set<string>();
+  while (cursor && !visited.has(cursor)) {
+    visited.add(cursor);
+    const [xs, ys] = cursor.split(',');
+    path.push({ x: Number(xs), y: Number(ys) });
+    if (cursor === startKey) break;
+    cursor = parentMap.get(cursor);
+  }
+  path.reverse();
+  if (path.length === 0 || path[0].x !== unit.x || path[0].y !== unit.y) {
+    return [{ x: unit.x, y: unit.y }];
+  }
+  return path;
+}
+
+/**
+ * 중심 타일 기준 맨해튼 거리 마름모 사거리 타일 집합 계산
+ */
+export function getRangeDiamondTiles(
+  centerX: number,
+  centerY: number,
+  minRange: number,
+  maxRange: number,
+  gridW: number,
+  gridH: number,
+): Set<string> {
+  const result = new Set<string>();
+  for (let dy = -maxRange; dy <= maxRange; dy++) {
+    const rem = maxRange - Math.abs(dy);
+    for (let dx = -rem; dx <= rem; dx++) {
+      const dist = Math.abs(dx) + Math.abs(dy);
+      if (dist < minRange) continue;
+      const nx = centerX + dx;
+      const ny = centerY + dy;
+      if (nx >= 0 && ny >= 0 && nx < gridW && ny < gridH) {
+        result.add(`${nx},${ny}`);
+      }
+    }
+  }
+  return result;
 }
 
 export function getAttackableTargets(
@@ -1049,24 +1134,91 @@ export function chooseBestDefensiveFacing(
   return vectorToIsoDirection(closest.o.x - unit.x, closest.o.y - unit.y);
 }
 
+export interface EnemyTurnStep {
+  actorUid: string;
+  officerId: string;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  path: Array<{ x: number; y: number }>;
+  actionKind: 'none' | 'status_skip' | 'attack' | 'stratagem';
+  stratagemId?: StratagemId;
+  targetUid?: string;
+  targetX?: number;
+  targetY?: number;
+  damage?: number;
+  counterDamage?: number;
+  amount?: number;
+  angle?: AttackAngleRelation;
+  isCritical?: boolean;
+  targetDefeated?: boolean;
+  actorDefeated?: boolean;
+  alertBanner?: {
+    title: string;
+    subtitle: string;
+    sfx: 'fire' | 'ice' | 'heal' | 'sword' | 'drum';
+  };
+  log?: string;
+  unitsAfterStep: TacticalUnit[];
+  gridAfterStep: TerrainType[][];
+}
+
+function cloneUnitsSnapshot(list: TacticalUnit[]): TacticalUnit[] {
+  return list.map((u) => ({ ...u, statuses: { ...u.statuses } }));
+}
+
+function traceParentPath(
+  startX: number,
+  startY: number,
+  targetX: number,
+  targetY: number,
+  costMap: Map<string, number>,
+  parentMap: Map<string, string>,
+): Array<{ x: number; y: number }> {
+  if (startX === targetX && startY === targetY) {
+    return [{ x: startX, y: startY }];
+  }
+  const startKey = `${startX},${startY}`;
+  const targetKey = `${targetX},${targetY}`;
+  if (!costMap.has(targetKey)) {
+    return [{ x: startX, y: startY }];
+  }
+  const path: Array<{ x: number; y: number }> = [];
+  let cursor: string | undefined = targetKey;
+  const visited = new Set<string>();
+  while (cursor && !visited.has(cursor)) {
+    visited.add(cursor);
+    const [xs, ys] = cursor.split(',');
+    path.push({ x: Number(xs), y: Number(ys) });
+    if (cursor === startKey) break;
+    cursor = parentMap.get(cursor);
+  }
+  path.reverse();
+  if (path.length === 0 || path[0].x !== startX || path[0].y !== startY) {
+    return [{ x: startX, y: startY }];
+  }
+  return path;
+}
+
 /**
- * 제병협동 난이도별 적 AI 1턴 실행
- * - story: 정면 위주 완화된 AI
- * - koei: 측·배후·집중포화·치유·빙계 균형 AI
- * - hegemon: 배후 기습·킬각 우선·병과상성·방어 시선 정렬 최상위 AI
+ * 제병협동 난이도별 적 AI 1턴 순차 행동 플래너
+ * - 각 적 부대의 실제 지형 우회 BFS 경로(path), 액션 세부 정보, 경보 배너, 스텝별 스냅샷을 반환
  */
-export function runEnemyTurnAll(
+export function planEnemyTurnSteps(
   units: TacticalUnit[],
   grid: TerrainType[][],
   equippedTreasures: Record<string, string>,
   bonds: Record<string, BondState>,
   elevationGrid?: number[][],
   difficulty: DifficultyId = 'koei',
-): { nextUnits: TacticalUnit[]; nextGrid: TerrainType[][]; logs: string[] } {
+  rng: () => number = Math.random,
+): { steps: EnemyTurnStep[]; nextUnits: TacticalUnit[]; nextGrid: TerrainType[][]; logs: string[] } {
   const profile = getAiTacticalProfile(difficulty);
-  let currUnits = units.map((u) => ({ ...u, statuses: { ...u.statuses } }));
+  const currUnits = cloneUnitsSnapshot(units);
   let currGrid = grid.map((r) => [...r]);
   const logs: string[] = [];
+  const steps: EnemyTurnStep[] = [];
 
   const enemyIds = currUnits.filter((u) => u.side === 'enemy' && u.hp > 0).map((u) => u.uid);
 
@@ -1074,19 +1226,35 @@ export function runEnemyTurnAll(
     const idx = currUnits.findIndex((u) => u.uid === eid);
     if (idx === -1) continue;
     const actor = currUnits[idx];
-    if (actor.hp <= 0 || actor.statuses.frozen || actor.statuses.confused) {
-      if (actor.statuses.frozen || actor.statuses.confused) {
-        logs.push(`${OFFICER_MAP[actor.officerId].name}은(는) 상태이상으로 행동하지 못했습니다.`);
-      }
+    if (actor.hp <= 0) continue;
+
+    const actorOff = OFFICER_MAP[actor.officerId];
+    if (actor.statuses.frozen || actor.statuses.confused) {
+      const msg = `${actorOff.name}은(는) 상태이상으로 행동하지 못했습니다.`;
+      logs.push(msg);
+      steps.push({
+        actorUid: actor.uid,
+        officerId: actor.officerId,
+        fromX: actor.x,
+        fromY: actor.y,
+        toX: actor.x,
+        toY: actor.y,
+        path: [{ x: actor.x, y: actor.y }],
+        actionKind: 'status_skip',
+        log: msg,
+        unitsAfterStep: cloneUnitsSnapshot(currUnits),
+        gridAfterStep: currGrid.map((r) => [...r]),
+      });
       continue;
     }
 
     const aliveAllies = currUnits.filter((u) => u.side === 'ally' && u.hp > 0);
     if (aliveAllies.length === 0) break;
 
-    const actorOff = OFFICER_MAP[actor.officerId];
+    const fromX = actor.x;
+    const fromY = actor.y;
     const range = getUnitEffectiveRange(actor);
-    const reachable = getReachableTiles(actor, currUnits, currGrid);
+    const { reachable, costMap, parentMap } = getReachablePathMap(actor, currUnits, currGrid);
 
     // 최적 이동 타일 선택: 사거리 내 모든 아군 후보에 대해 킬각·배후·측면·병과 상성·고지대 채점
     let bestTile = { x: actor.x, y: actor.y };
@@ -1124,13 +1292,29 @@ export function runEnemyTurnAll(
       }
     }
 
+    const movePath = traceParentPath(fromX, fromY, bestTile.x, bestTile.y, costMap, parentMap);
     const moveDir =
-      bestTile.x !== actor.x || bestTile.y !== actor.y
-        ? vectorToIsoDirection(bestTile.x - actor.x, bestTile.y - actor.y)
+      bestTile.x !== fromX || bestTile.y !== fromY
+        ? vectorToIsoDirection(bestTile.x - fromX, bestTile.y - fromY)
         : actor.isoFacing;
 
     currUnits[idx] = { ...actor, x: bestTile.x, y: bestTile.y, hasMoved: true, isoFacing: moveDir };
     const movedActor = currUnits[idx];
+
+    let actionKind: EnemyTurnStep['actionKind'] = 'none';
+    let stratagemId: StratagemId | undefined;
+    let targetUid: string | undefined;
+    let targetX: number | undefined;
+    let targetY: number | undefined;
+    let damage: number | undefined;
+    let counterDamage: number | undefined;
+    let amount: number | undefined;
+    let angle: AttackAngleRelation | undefined;
+    let isCritical: boolean | undefined;
+    let targetDefeated: boolean | undefined;
+    let actorDefeated: boolean | undefined;
+    let alertBanner: EnemyTurnStep['alertBanner'];
+    let stepLog: string | undefined;
 
     // 1) 치유 AI (koei/hegemon: 악사·현술사가 빈사 아군 지원)
     let didAct = false;
@@ -1155,6 +1339,18 @@ export function runEnemyTurnAll(
           mp: movedActor.mp - res.mpCost,
           hasActed: true,
           spirit: Math.min(100, movedActor.spirit + 18),
+        };
+        actionKind = 'stratagem';
+        stratagemId = 'heal';
+        targetUid = injuredAlly.uid;
+        targetX = injuredAlly.x;
+        targetY = injuredAlly.y;
+        amount = res.amount;
+        stepLog = res.log;
+        alertBanner = {
+          title: `적군 지원 책략 · 청음치유`,
+          subtitle: `${actorOff.name} → ${OFFICER_MAP[injuredAlly.officerId].name} (+${res.amount.toLocaleString()}명)`,
+          sfx: 'heal',
         };
         logs.push(res.log);
         didAct = true;
@@ -1189,15 +1385,20 @@ export function runEnemyTurnAll(
           })
           .sort((a, b) => b.s - a.s);
         const target = scoredTargets[0].t;
+        const targetOff = OFFICER_MAP[target.officerId];
         const tIdx = currUnits.findIndex((u) => u.uid === target.uid);
         const aimDir = vectorToIsoDirection(target.x - movedActor.x, target.y - movedActor.y);
         const aimedActor = { ...movedActor, isoFacing: aimDir };
+
+        targetUid = target.uid;
+        targetX = target.x;
+        targetY = target.y;
 
         if (
           (actorOff.unitClass === 'strategist' || actorOff.unitClass === 'pyromancer') &&
           aimedActor.mp >= profile.fireMpThreshold
         ) {
-          const stratId =
+          const stratId: StratagemId =
             profile.allowFreezeHeal && actorOff.unitClass === 'strategist' && !target.statuses.frozen && aimedActor.mp >= 16
               ? 'freeze'
               : 'fire';
@@ -1210,21 +1411,55 @@ export function runEnemyTurnAll(
             spirit: Math.min(100, aimedActor.spirit + 20),
           };
           currGrid = res.nextGrid;
-          logs.push(res.log);
+          actionKind = 'stratagem';
+          stratagemId = stratId;
+          amount = res.amount;
+          targetDefeated = res.updatedTarget.hp <= 0;
+          stepLog = targetDefeated ? `${res.log} 【아군 ${targetOff.name} 부대 궤멸!】` : res.log;
+          alertBanner = {
+            title: stratId === 'freeze' ? '⚠ 적군 빙계 경보!' : '⚠ 적군 화계 경보!',
+            subtitle: `${actorOff.name} → ${targetOff.name} (-${res.amount.toLocaleString()}명${targetDefeated ? ' · 궤멸!' : ''})`,
+            sfx: stratId === 'freeze' ? 'ice' : 'fire',
+          };
+          logs.push(stepLog);
         } else {
-          const res = resolveBasicAttack(aimedActor, target, currUnits, currGrid, equippedTreasures, bonds, Math.random, {
+          const res = resolveBasicAttack(aimedActor, target, currUnits, currGrid, equippedTreasures, bonds, rng, {
             elevationGrid,
           });
-          currUnits[tIdx] = { ...target, hp: Math.max(0, target.hp - res.damage) };
+          const nextTargetHp = Math.max(0, target.hp - res.damage);
+          const nextActorHp = Math.max(0, aimedActor.hp - res.counterDamage);
+          currUnits[tIdx] = { ...target, hp: nextTargetHp };
           currUnits[idx] = {
             ...aimedActor,
-            hp: Math.max(0, aimedActor.hp - res.counterDamage),
+            hp: nextActorHp,
             hasActed: true,
             spirit: Math.min(100, aimedActor.spirit + 20),
           };
-          logs.push(res.summary);
+          actionKind = 'attack';
+          damage = res.damage;
+          counterDamage = res.counterDamage;
+          angle = res.angle;
+          isCritical = res.isCritical;
+          targetDefeated = nextTargetHp <= 0;
+          actorDefeated = nextActorHp <= 0;
+          stepLog = targetDefeated
+            ? `${res.summary} 【아군 ${targetOff.name} 부대 전선 이탈!】`
+            : res.summary;
+          if (targetDefeated || res.isCritical || res.angle === 'back') {
+            alertBanner = {
+              title: targetDefeated
+                ? `⚠ 아군 ${targetOff.name} 전선 이탈!`
+                : res.angle === 'back'
+                  ? '⚠ 적군 배후 기습!'
+                  : '⚠ 적군 회심 치명타!',
+              subtitle: `${actorOff.name} → ${targetOff.name} (-${res.damage.toLocaleString()}명)`,
+              sfx: targetDefeated ? 'drum' : 'sword',
+            };
+          }
+          logs.push(stepLog);
         }
       } else if (freezeCandidate) {
+        const freezeOff = OFFICER_MAP[freezeCandidate.officerId];
         const res = applyStratagem(movedActor, freezeCandidate, 'freeze', currGrid, equippedTreasures);
         const fIdx = currUnits.findIndex((u) => u.uid === freezeCandidate.uid);
         currUnits[fIdx] = res.updatedTarget;
@@ -1234,7 +1469,20 @@ export function runEnemyTurnAll(
           hasActed: true,
           spirit: Math.min(100, movedActor.spirit + 18),
         };
-        logs.push(res.log);
+        actionKind = 'stratagem';
+        stratagemId = 'freeze';
+        targetUid = freezeCandidate.uid;
+        targetX = freezeCandidate.x;
+        targetY = freezeCandidate.y;
+        amount = res.amount;
+        targetDefeated = res.updatedTarget.hp <= 0;
+        stepLog = targetDefeated ? `${res.log} 【아군 ${freezeOff.name} 부대 궤멸!】` : res.log;
+        alertBanner = {
+          title: '⚠ 적군 빙계 경보!',
+          subtitle: `${actorOff.name} → ${freezeOff.name} (-${res.amount.toLocaleString()}명 · 빙결)`,
+          sfx: 'ice',
+        };
+        logs.push(stepLog);
       }
     }
 
@@ -1245,9 +1493,59 @@ export function runEnemyTurnAll(
         isoFacing: chooseBestDefensiveFacing(currUnits[idx], aliveAllies),
       };
     }
+
+    steps.push({
+      actorUid: actor.uid,
+      officerId: actor.officerId,
+      fromX,
+      fromY,
+      toX: bestTile.x,
+      toY: bestTile.y,
+      path: movePath,
+      actionKind,
+      stratagemId,
+      targetUid,
+      targetX,
+      targetY,
+      damage,
+      counterDamage,
+      amount,
+      angle,
+      isCritical,
+      targetDefeated,
+      actorDefeated,
+      alertBanner,
+      log: stepLog,
+      unitsAfterStep: cloneUnitsSnapshot(currUnits),
+      gridAfterStep: currGrid.map((r) => [...r]),
+    });
   }
 
-  return { nextUnits: currUnits, nextGrid: currGrid, logs };
+  return { steps, nextUnits: currUnits, nextGrid: currGrid, logs };
+}
+
+/**
+ * 제병협동 난이도별 적 AI 1턴 실행 (기존 시그니처 100% 호환 — planEnemyTurnSteps 위임)
+ */
+export function runEnemyTurnAll(
+  units: TacticalUnit[],
+  grid: TerrainType[][],
+  equippedTreasures: Record<string, string>,
+  bonds: Record<string, BondState>,
+  elevationGrid?: number[][],
+  difficulty: DifficultyId = 'koei',
+  rng: () => number = Math.random,
+): { nextUnits: TacticalUnit[]; nextGrid: TerrainType[][]; logs: string[] } {
+  const { nextUnits, nextGrid, logs } = planEnemyTurnSteps(
+    units,
+    grid,
+    equippedTreasures,
+    bonds,
+    elevationGrid,
+    difficulty,
+    rng,
+  );
+  return { nextUnits, nextGrid, logs };
 }
 
 /**

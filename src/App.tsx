@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { BookOpen, HelpCircle, Home, Save, Settings, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, HelpCircle, Home, Menu, Save, Settings, Volume2, VolumeX } from 'lucide-react';
 import { getStageByChapter } from './data/campaigns';
 import { OFFICER_MAP } from './data/officers';
 import { audioEngine } from './engine/audioEngine';
@@ -98,6 +98,7 @@ export const App: React.FC = () => {
   const [codexInitialId, setCodexInitialId] = useState<string>('yuji');
   const [saveOpen, setSaveOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [battleMenuOpen, setBattleMenuOpen] = useState(false);
   const [bondOfficerId, setBondOfficerId] = useState<string | null>(null);
   const [diploDebateOpen, setDiploDebateOpen] = useState(false);
   const [prisonerOfficerId, setPrisonerOfficerId] = useState<string | null>(null);
@@ -544,8 +545,10 @@ export const App: React.FC = () => {
     ? gameState.captives.find((c) => c.officerId === prisonerOfficerId) ?? null
     : null;
 
+  const isBattleScreen = gameState?.phase === 'battle';
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${isBattleScreen ? 'is-battle-screen' : ''}`}>
       {!gameState ? (
         <TitleScreen
           selectedFaction={selectedFaction}
@@ -588,11 +591,11 @@ export const App: React.FC = () => {
         />
       ) : (
         <>
-          <header className="top-bar">
+          <header className={`top-bar ${isBattleScreen ? 'is-battle-topbar' : ''}`}>
             <div className="top-bar-brand">
               <span className="seal-stamp">{gameState.faction === 'chu' ? '楚' : '漢'}</span>
-              <span>초한지 화영전 v2.5</span>
-              <span style={{ fontSize: '0.78rem', color: '#c2b296', fontWeight: 400 }}>
+              <span>초한지 화영전 v2.6</span>
+              <span className="top-bar-stage-sub" style={{ fontSize: '0.78rem', color: '#c2b296', fontWeight: 400 }}>
                 {gameState.chapter}/6장 · {activeStage?.locationName}
               </span>
             </div>
@@ -603,7 +606,7 @@ export const App: React.FC = () => {
                 className="btn-koei btn-koei-sm btn-koei-primary"
                 onClick={() => openGuide(gameState.phase === 'battle' ? 'battle' : 'council')}
               >
-                <HelpCircle size={14} /> 병법서
+                <HelpCircle size={14} /> <span className="topbar-btn-label">병법서</span>
               </button>
               <button
                 id="btn-topbar-codex"
@@ -611,11 +614,11 @@ export const App: React.FC = () => {
                 className="btn-koei btn-koei-sm btn-koei-jade"
                 onClick={() => openCodex(gameState.faction === 'chu' ? 'yuji' : 'lvzhi')}
               >
-                <BookOpen size={14} /> 40인 열전
+                <BookOpen size={14} /> <span className="topbar-btn-label">40인 열전</span>
               </button>
               <button
                 type="button"
-                className="btn-koei btn-koei-sm"
+                className="btn-koei btn-koei-sm topbar-secondary-desktop"
                 onClick={() => {
                   audioEngine.playSfx('tab');
                   setSaveOpen(true);
@@ -626,7 +629,7 @@ export const App: React.FC = () => {
               <button
                 id="btn-topbar-settings"
                 type="button"
-                className="btn-koei btn-koei-sm"
+                className="btn-koei btn-koei-sm topbar-secondary-desktop"
                 onClick={() => {
                   audioEngine.playSfx('tab');
                   setSettingsOpen(true);
@@ -642,9 +645,58 @@ export const App: React.FC = () => {
               >
                 {userSettings.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
               </button>
-              <button type="button" className="btn-koei btn-koei-sm" onClick={returnToTitle}>
+              <button type="button" className="btn-koei btn-koei-sm topbar-secondary-desktop" onClick={returnToTitle}>
                 <Home size={14} /> 타이틀
               </button>
+              {isBattleScreen && (
+                <div className="topbar-more-wrap">
+                  <button
+                    id="btn-topbar-more"
+                    type="button"
+                    className="btn-koei btn-koei-sm"
+                    aria-label="더보기 메뉴"
+                    onClick={() => setBattleMenuOpen((v) => !v)}
+                  >
+                    <Menu size={14} />
+                  </button>
+                  {battleMenuOpen && (
+                    <div className="topbar-more-menu koei-frame">
+                      <button
+                        type="button"
+                        className="btn-koei btn-koei-sm"
+                        onClick={() => {
+                          setBattleMenuOpen(false);
+                          audioEngine.playSfx('tab');
+                          setSaveOpen(true);
+                        }}
+                      >
+                        <Save size={13} /> 기록첩
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-koei btn-koei-sm"
+                        onClick={() => {
+                          setBattleMenuOpen(false);
+                          audioEngine.playSfx('tab');
+                          setSettingsOpen(true);
+                        }}
+                      >
+                        <Settings size={13} /> 설정
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-koei btn-koei-sm"
+                        onClick={() => {
+                          setBattleMenuOpen(false);
+                          returnToTitle();
+                        }}
+                      >
+                        <Home size={13} /> 타이틀
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </header>
 

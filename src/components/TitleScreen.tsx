@@ -78,7 +78,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* 중앙 타이틀 & 진영 선택 */}
       <div className="title-content koei-frame">
-        <div className="title-kicker">楚漢志 花影傳 · KOEI HYBRID SRPG · v2.5</div>
+        <div className="title-kicker">楚漢志 花影傳 · KOEI HYBRID SRPG · v2.6</div>
         <h1 className="title-main">초한지 화영전</h1>
         <p className="title-subtitle">패왕과 여걸의 천하쟁패록</p>
 
