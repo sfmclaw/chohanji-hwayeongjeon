@@ -4667,4 +4667,269 @@ html[data-font-scale='xlarge'] {
   }
 }
 
+/* =========================================================================
+   v2.5.0 실음원 오디오 안내 · 시네마틱 영상 & 여성 장수 매력 극대화 3단 컷신
+   ========================================================================= */
+.audio-unlock-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 auto 10px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid #f5cf73;
+  background: linear-gradient(90deg, rgba(138, 36, 26, 0.92), rgba(42, 26, 16, 0.95));
+  color: #fff6dc;
+  font-family: var(--font-serif);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(245, 207, 115, 0.25);
+  animation: pulseGoldPill 2.1s ease-in-out infinite;
+}
+@keyframes pulseGoldPill {
+  0%, 100% { transform: scale(1); box-shadow: 0 4px 14px rgba(245, 207, 115, 0.22); }
+  50% { transform: scale(1.03); box-shadow: 0 6px 22px rgba(245, 207, 115, 0.45); }
+}
+
+.settings-preview-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+/* 시네마틱 MP4 영상 배경 & 전경 파티클 */
+.cutin-overlay {
+  backdrop-filter: blur(5px);
+}
+.cutin-video-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.74;
+  mix-blend-mode: screen;
+  pointer-events: none;
+  z-index: 1;
+}
+.cutin-fx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+.cutin-skip-pill {
+  position: absolute;
+  top: calc(14px + env(safe-area-inset-top, 0px));
+  right: 16px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(245, 207, 115, 0.65);
+  background: rgba(16, 11, 8, 0.78);
+  color: #fff3d1;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.cutin-skip-pill:hover {
+  background: rgba(145, 38, 28, 0.9);
+}
+
+.cutin-overlay .cutin-banner {
+  z-index: 4;
+  height: min(74vh, 610px);
+  padding: 0 5vw;
+  gap: 18px;
+  background: linear-gradient(
+    108deg,
+    rgba(92, 18, 36, 0.62) 0%,
+    rgba(16, 11, 12, 0.72) 48%,
+    rgba(28, 52, 72, 0.56) 100%
+  );
+  border-top: 3px solid #f7d57e;
+  border-bottom: 3px solid #f7d57e;
+  box-shadow: 0 0 90px rgba(0, 0, 0, 0.92), inset 0 0 60px rgba(247, 213, 126, 0.14);
+}
+.cutin-overlay.is-female-cutin .cutin-banner.glamour-banner {
+  background: linear-gradient(
+    108deg,
+    rgba(128, 22, 62, 0.58) 0%,
+    rgba(22, 10, 18, 0.68) 48%,
+    rgba(104, 48, 72, 0.5) 100%
+  );
+}
+
+/* 여성 장수 1막: 대각선 눈빛·상반신 글래머 클로즈업 패널 */
+.cutin-glamour-closeup {
+  position: relative;
+  width: clamp(190px, 23vw, 290px);
+  height: 82%;
+  flex-shrink: 0;
+  border: 2px solid #f5d37b;
+  border-radius: 6px;
+  overflow: hidden;
+  transform: skewX(-7deg);
+  box-shadow: 0 0 36px var(--aura-col, rgba(245, 138, 184, 0.55)), 0 12px 32px rgba(0, 0, 0, 0.85);
+  background: #140c10;
+  animation: glamourSlashIn 0.52s cubic-bezier(0.16, 0.88, 0.24, 1) forwards;
+}
+.cutin-glamour-closeup img {
+  width: 118%;
+  height: 118%;
+  object-fit: cover;
+  object-position: center 14%;
+  transform: skewX(7deg) scale(1.12);
+  transform-origin: center 18%;
+  filter: contrast(1.06) saturate(1.16) brightness(1.06);
+  animation: glamourZoomPan 2.3s ease-out forwards;
+}
+.cutin-epithet-chip {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: rgba(16, 9, 14, 0.84);
+  border: 1px solid rgba(245, 211, 123, 0.68);
+  color: #ffe8ad;
+  font-family: var(--font-serif);
+  font-size: 0.72rem;
+  font-weight: 700;
+  transform: skewX(7deg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes glamourSlashIn {
+  from { opacity: 0; transform: skewX(-7deg) translateX(-90px) scale(0.92); }
+  to { opacity: 1; transform: skewX(-7deg) translateX(0) scale(1); }
+}
+@keyframes glamourZoomPan {
+  from { transform: skewX(7deg) scale(1.24) translateY(-10px); }
+  to { transform: skewX(7deg) scale(1.06) translateY(8px); }
+}
+
+/* 2막: 전신 수직 스윕 & 오라 림라이트 */
+.cutin-heroine-stage {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: min(40vw, 440px);
+  height: 104%;
+  flex-shrink: 0;
+}
+.cutin-heroine-stage.is-female {
+  filter: drop-shadow(0 0 28px var(--aura-col, rgba(240, 120, 170, 0.62)));
+  animation: heroineSweepIn 0.65s cubic-bezier(0.18, 0.86, 0.24, 1) forwards;
+}
+.cutin-aura-ring {
+  position: absolute;
+  width: 82%;
+  height: 78%;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--aura-col, rgba(245, 198, 120, 0.35)) 0%, transparent 70%);
+  opacity: 0.58;
+  filter: blur(18px);
+  pointer-events: none;
+  animation: auraPulse 1.6s ease-in-out infinite;
+}
+@keyframes heroineSweepIn {
+  from { opacity: 0; transform: translateY(36px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1.06); }
+}
+@keyframes auraPulse {
+  0%, 100% { transform: scale(0.96); opacity: 0.45; }
+  50% { transform: scale(1.08); opacity: 0.72; }
+}
+
+/* 3막: 주인 낙인(朱印) 슬램 */
+.cutin-seal-slam {
+  display: inline-block;
+  font-size: 0.96rem;
+  letter-spacing: 0.14em;
+  animation: sealSlam 0.42s cubic-bezier(0.2, 1.35, 0.35, 1) forwards;
+}
+.cutin-subline {
+  margin-top: 8px;
+  color: #f4d88c;
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  letter-spacing: 0.14em;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.92);
+}
+@keyframes sealSlam {
+  0% { opacity: 0; transform: scale(2.2) rotate(-14deg); }
+  75% { opacity: 1; transform: scale(0.94) rotate(2deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+
+@media (max-width: 960px) {
+  .cutin-glamour-closeup {
+    width: 155px;
+    height: 68%;
+  }
+}
+
+@media (max-width: 640px) {
+  .cutin-overlay .cutin-banner {
+    height: 84dvh;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 16px 12px 6px;
+    gap: 6px;
+  }
+  .cutin-glamour-closeup {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    width: 112px;
+    height: 140px;
+    z-index: 6;
+    transform: skewX(-4deg);
+  }
+  .cutin-glamour-closeup img {
+    transform: skewX(4deg) scale(1.1);
+  }
+  .cutin-epithet-chip {
+    display: none;
+  }
+  .cutin-text {
+    max-width: 100%;
+    text-align: center;
+    padding-left: 0;
+  }
+  .cutin-text h2 {
+    font-size: 1.5rem;
+    margin: 4px 0;
+  }
+  .cutin-text p {
+    font-size: 0.85rem;
+    margin: 2px 0;
+  }
+  .cutin-heroine-stage {
+    width: 86vw;
+    height: 54%;
+  }
+  .audio-unlock-pill {
+    font-size: 0.72rem;
+    padding: 5px 11px;
+  }
+}
+
+
 

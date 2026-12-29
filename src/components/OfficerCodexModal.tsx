@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { X, Search, Sparkles } from 'lucide-react';
+import { Film, X, Search, Sparkles } from 'lucide-react';
 import { ALL_OFFICERS, FACTION_LABELS, UNIT_CLASS_LABELS } from '../data/officers';
 import { COURT_RANK_MAP, getPromotedClassTitle } from '../data/progression';
 import { TREASURE_MAP } from '../data/treasures';
+import { audioEngine } from '../engine/audioEngine';
 import { getEffectiveStats } from '../engine/domesticEngine';
 import { computeCodexCompletionBonuses, type MetaProgressionState } from '../engine/metaEngine';
 import type { FactionId, KoeiStats, Officer, OfficerProgress, StatKey } from '../types/game';
 import { FullBodyStage } from './FullBodyStage';
+import { SpecialCutinOverlay } from './SpecialCutinOverlay';
 
 interface OfficerCodexModalProps {
   initialOfficerId?: string;
@@ -107,6 +109,7 @@ export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
   const [genderFilter, setGenderFilter] = useState<'all' | 'female' | 'male'>('all');
   const [sortBy, setSortBy] = useState<'default' | StatKey>('default');
   const [query, setQuery] = useState('');
+  const [previewCutin, setPreviewCutin] = useState(false);
 
   const unlockedSet = useMemo(
     () => new Set([...(meta?.unlockedOfficerIds ?? []), ...recruitedIds]),
@@ -319,8 +322,21 @@ export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
                   fontSize: '0.84rem',
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#ebd08c', fontFamily: 'var(--font-serif)', fontWeight: 700 }}>
-                  <Sparkles size={14} /> 전용 오의: 『{current.ultimate.name}』 ({current.ultimate.hanja})
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#ebd08c', fontFamily: 'var(--font-serif)', fontWeight: 700 }}>
+                    <Sparkles size={14} /> 전용 오의: 『{current.ultimate.name}』 ({current.ultimate.hanja})
+                  </div>
+                  <button
+                    id="btn-preview-codex-cutin"
+                    type="button"
+                    className="btn-koei btn-koei-sm btn-koei-primary"
+                    onClick={() => {
+                      audioEngine.playSfx('click');
+                      setPreviewCutin(true);
+                    }}
+                  >
+                    <Film size={12} /> 오의 영상·컷신 감상
+                  </button>
                 </div>
                 <div style={{ marginTop: 4, color: '#e9dcc6' }}>{current.ultimate.description}</div>
               </div>
@@ -353,6 +369,14 @@ export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
           </div>
         </div>
       </div>
+
+      {previewCutin && current.ultimate && (
+        <SpecialCutinOverlay
+          kind="ultimate"
+          officer={current}
+          onComplete={() => setPreviewCutin(false)}
+        />
+      )}
     </div>
   );
 };

@@ -1,8 +1,10 @@
+import type { CutsceneKind } from '../types/game';
 import { audioEngine } from './audioEngine';
 
 export const SETTINGS_STORAGE_KEY = 'chohanji_hwayeongjeon_settings_v1';
 
 export type FontScaleId = 'normal' | 'large' | 'xlarge';
+export type CutsceneScopeId = 'all' | 'ultimate_only' | 'minimal';
 
 export interface UserSettingsState {
   muted: boolean;
@@ -12,6 +14,7 @@ export interface UserSettingsState {
   fontScale: FontScaleId;
   defaultFastCombat: boolean;
   showKeyboardHints: boolean;
+  cutsceneScope: CutsceneScopeId;
 }
 
 export const DEFAULT_USER_SETTINGS: UserSettingsState = {
@@ -22,7 +25,16 @@ export const DEFAULT_USER_SETTINGS: UserSettingsState = {
   fontScale: 'normal',
   defaultFastCombat: false,
   showKeyboardHints: true,
+  cutsceneScope: 'all',
 };
+
+export function shouldPlayCutscene(kind: CutsceneKind, scope: CutsceneScopeId = 'all'): boolean {
+  if (scope === 'all') return true;
+  if (scope === 'ultimate_only') {
+    return kind === 'ultimate' || kind === 'dual' || kind === 'duel_arcane';
+  }
+  return kind === 'ultimate' || kind === 'dual';
+}
 
 let memorySettings: UserSettingsState = { ...DEFAULT_USER_SETTINGS };
 
@@ -36,6 +48,10 @@ function normalizeSettings(raw: Partial<UserSettingsState> | null | undefined): 
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_USER_SETTINGS };
   const fontScale: FontScaleId =
     raw.fontScale === 'large' || raw.fontScale === 'xlarge' ? raw.fontScale : 'normal';
+  const cutsceneScope: CutsceneScopeId =
+    raw.cutsceneScope === 'ultimate_only' || raw.cutsceneScope === 'minimal'
+      ? raw.cutsceneScope
+      : 'all';
   return {
     muted: Boolean(raw.muted),
     bgmVolume: clampPct(raw.bgmVolume, DEFAULT_USER_SETTINGS.bgmVolume),
@@ -44,6 +60,7 @@ function normalizeSettings(raw: Partial<UserSettingsState> | null | undefined): 
     fontScale,
     defaultFastCombat: Boolean(raw.defaultFastCombat),
     showKeyboardHints: raw.showKeyboardHints === undefined ? true : Boolean(raw.showKeyboardHints),
+    cutsceneScope,
   };
 }
 

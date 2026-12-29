@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { MessageSquareQuote } from 'lucide-react';
 import { OFFICER_MAP } from '../data/officers';
 import { audioEngine } from '../engine/audioEngine';
 import { initDebate, KIND_LABEL, stepDebateRound, SUIT_LABEL } from '../engine/duelAndDebateEngine';
+import { shouldPlayCutscene, type CutsceneScopeId } from '../engine/settingsEngine';
 import type { DebateCardKind, DebateState, DebateSuit, OfficerProgress } from '../types/game';
 import { FullBodyStage } from './FullBodyStage';
+import { SpecialCutinOverlay } from './SpecialCutinOverlay';
 
 interface DebateModalProps {
   allyId: string;
@@ -12,6 +14,7 @@ interface DebateModalProps {
   purpose: 'diplomacy' | 'battle' | 'prisoner';
   equippedTreasures: Record<string, string>;
   officerProgress?: Record<string, OfficerProgress>;
+  cutsceneScope?: CutsceneScopeId;
   onFinish: (result: 'ally' | 'enemy' | 'draw') => void;
 }
 
@@ -34,17 +37,43 @@ export const DebateModal: React.FC<DebateModalProps> = ({
   purpose,
   equippedTreasures,
   officerProgress = {},
+  cutsceneScope = 'all',
   onFinish,
 }) => {
   const [debate, setDebate] = useState<DebateState>(() =>
     initDebate(allyId, enemyId, purpose, equippedTreasures, Math.random, officerProgress),
   );
+  const [pendingCard, setPendingCard] = useState<{ idx: number; kind: 'shout' | 'sophistry'; label: string } | null>(null);
   const ally = OFFICER_MAP[allyId];
   const enemy = OFFICER_MAP[enemyId];
 
+  useEffect(() => {
+    audioEngine.pushTemporaryBgm('duel');
+    return () => {
+      audioEngine.popTemporaryBgm(purpose === 'battle' ? 'battle' : 'council');
+    };
+  }, [purpose]);
+
+  const executeCard = (idx: number) => {
+    const next = stepDebateRound(debate, idx, equippedTreasures, Math.random, officerProgress);
+    setDebate(next);
+    if (next.finished) {
+      audioEngine.playSfx(next.winner === 'ally' ? 'fanfare' : 'drum');
+    }
+  };
+
   const handlePlay = (idx: number) => {
-    audioEngine.playSfx('click');
-    setDebate((prev) => stepDebateRound(prev, idx, equippedTreasures, Math.random, officerProgress));
+    const card = debate.allyHand[idx];
+    if (
+      card &&
+      (card.kind === 'shout' || card.kind === 'sophistry') &&
+      shouldPlayCutscene('debate_special', cutsceneScope)
+    ) {
+      setPendingCard({ idx, kind: card.kind, label: card.label });
+      return;
+    }
+    audioEngine.playSfx(card?.kind === 'calm' ? 'heal' : 'click');
+    executeCard(idx);
   };
 
   return (
@@ -146,6 +175,22 @@ export const DebateModal: React.FC<DebateModalProps> = ({
           </div>
         </div>
       </div>
+
+      {pendingCard && (
+        <SpecialCutinOverlay
+          kind="debate_special"
+          officer={ally}
+          title={`${pendingCard.kind === 'shout' ? '천하일갈(天下一喝)' : '현묘궤변(玄妙詭辯)'} · ${pendingCard.label}`}
+          hanja={pendingCard.kind === 'shout' ? '一喝破陣' : '詭辯逆轉'}
+          line={ally.lines.debateStart}
+          element={pendingCard.kind === 'shout' ? 'hegemon_gold' : 'plum'}
+          onComplete={() => {
+            const idx = pendingCard.idx;
+            setPendingCard(null);
+            executeCard(idx);
+          }}
+        />
+      )}
     </div>
   );
 };

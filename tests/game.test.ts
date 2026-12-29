@@ -1087,5 +1087,111 @@ describe('《초한지 화영전》 v2.4.0 6대 고도화 검증', () => {
   });
 });
 
+describe('《초한지 화영전》 v2.5.0 실음원 BGM/SFX · 비디오 컷신 · 40인 전원 오의 검증', () => {
+  const pubDir = path.resolve(process.cwd(), 'public/assets');
+
+  it('실음원 BGM 5곡(>100KB)과 SFX 14종(>2KB) 총 19개 MP3 파일이 public/assets/audio에 실존한다', () => {
+    const bgms = ['bgm_title', 'bgm_council', 'bgm_battle', 'bgm_duel', 'bgm_bond'];
+    for (const name of bgms) {
+      const p = path.join(pubDir, 'audio', `${name}.mp3`);
+      expect(fs.existsSync(p), `누락 BGM: ${name}.mp3`).toBe(true);
+      expect(fs.statSync(p).size).toBeGreaterThan(100 * 1024);
+    }
+    const sfxs = [
+      'sfx_click', 'sfx_tab', 'sfx_coin', 'sfx_anvil', 'sfx_fanfare', 'sfx_drum',
+      'sfx_cutin_female', 'sfx_cutin_hero', 'sfx_sword', 'sfx_crit',
+      'sfx_fire', 'sfx_ice', 'sfx_heal', 'sfx_charm',
+    ];
+    for (const name of sfxs) {
+      const p = path.join(pubDir, 'audio', `${name}.mp3`);
+      expect(fs.existsSync(p), `누락 SFX: ${name}.mp3`).toBe(true);
+      expect(fs.statSync(p).size).toBeGreaterThan(2 * 1024);
+    }
+  });
+
+  it('시네마틱 컷신 MP4 6종이 public/assets/cutscenes에 실존하며 유효한 MP4 시그니처(ftyp)를 갖는다', () => {
+    const videos = [
+      'cutscene_plum.mp4',
+      'cutscene_crimson_fire.mp4',
+      'cutscene_frost_jade.mp4',
+      'cutscene_azure_blade.mp4',
+      'cutscene_hegemon_gold.mp4',
+      'cutscene_dual_bond.mp4',
+    ];
+    for (const file of videos) {
+      const p = path.join(pubDir, 'cutscenes', file);
+      expect(fs.existsSync(p), `누락 MP4: ${file}`).toBe(true);
+      const stat = fs.statSync(p);
+      expect(stat.size).toBeGreaterThan(25 * 1024);
+      const buf = fs.readFileSync(p);
+      expect(buf.subarray(4, 8).toString('ascii')).toBe('ftyp');
+    }
+  });
+
+  it('ALL_OFFICERS 40인 전원(여성 24인 + 남성 16인)이 고유 오의(ultimate)를 100% 보유한다', () => {
+    expect(ALL_OFFICERS).toHaveLength(40);
+    for (const off of ALL_OFFICERS) {
+      expect(off.ultimate, `${off.id}(${off.name}) 오의 누락`).toBeDefined();
+      expect(off.ultimate!.name.length).toBeGreaterThan(2);
+      expect(off.ultimate!.cutinLine.length).toBeGreaterThan(5);
+    }
+  });
+
+  it('audioEngine 전 BGM 모드 전환, 임시 BGM push/pop 복귀 및 14종 SFX 호출이 예외 없이 동작한다', () => {
+    audioEngine.startBgm('title');
+    expect(audioEngine.getCurrentMode()).toBe('title');
+    audioEngine.pushTemporaryBgm('duel');
+    expect(audioEngine.getCurrentMode()).toBe('duel');
+    audioEngine.popTemporaryBgm('battle');
+    expect(audioEngine.getCurrentMode()).toBe('title');
+    audioEngine.stopBgm();
+    expect(audioEngine.getCurrentMode()).toBe('none');
+
+    expect(() => {
+      audioEngine.playSfx('cutin_female');
+      audioEngine.playSfx('anvil');
+      audioEngine.playSfx('fanfare');
+      audioEngine.playCutinSfx(true, 'plum');
+    }).not.toThrow();
+  });
+
+  it('settingsEngine cutsceneScope 정규화·저장 및 shouldPlayCutscene 분기가 정확히 동작한다', async () => {
+    const { shouldPlayCutscene } = await import('../src/engine/settingsEngine');
+    const saved = saveUserSettings({ ...DEFAULT_USER_SETTINGS, cutsceneScope: 'ultimate_only' });
+    expect(saved.cutsceneScope).toBe('ultimate_only');
+    expect(loadUserSettings().cutsceneScope).toBe('ultimate_only');
+
+    expect(shouldPlayCutscene('stratagem', 'all')).toBe(true);
+    expect(shouldPlayCutscene('critical', 'all')).toBe(true);
+    expect(shouldPlayCutscene('stratagem', 'ultimate_only')).toBe(false);
+    expect(shouldPlayCutscene('duel_arcane', 'ultimate_only')).toBe(true);
+    expect(shouldPlayCutscene('duel_arcane', 'minimal')).toBe(false);
+    expect(shouldPlayCutscene('dual', 'minimal')).toBe(true);
+
+    resetUserSettings();
+  });
+
+  it('실습형 3합 교습전 고정 2아군에 여성 여걸(우희·허부)이 포함되며 좌표가 겹치지 않는다', () => {
+    const chuStage = TUTORIAL_SKIRMISH_STAGE;
+    expect(chuStage.chuAllies.some((a) => OFFICER_MAP[a.officerId]?.gender === 'female')).toBe(true);
+    expect(chuStage.hanAllies.some((a) => OFFICER_MAP[a.officerId]?.gender === 'female')).toBe(true);
+
+    const dChu = Math.abs(chuStage.chuAllies[0].x - chuStage.chuAllies[1].x) + Math.abs(chuStage.chuAllies[0].y - chuStage.chuAllies[1].y);
+    const dHan = Math.abs(chuStage.hanAllies[0].x - chuStage.hanAllies[1].x) + Math.abs(chuStage.hanAllies[0].y - chuStage.hanAllies[1].y);
+    expect(dChu).toBeGreaterThanOrEqual(2);
+    expect(dHan).toBeGreaterThanOrEqual(2);
+  });
+
+  it('resolveCutsceneVideoUrl이 속성 및 합체 오의별로 올바른 상대 MP4 경로를 반환한다', async () => {
+    const { resolveCutsceneVideoUrl } = await import('../src/components/SpecialCutinOverlay');
+    expect(resolveCutsceneVideoUrl('plum', 'ultimate')).toBe('./assets/cutscenes/cutscene_plum.mp4');
+    expect(resolveCutsceneVideoUrl('crimson_fire', 'stratagem')).toBe('./assets/cutscenes/cutscene_crimson_fire.mp4');
+    expect(resolveCutsceneVideoUrl('frost_jade', 'ultimate')).toBe('./assets/cutscenes/cutscene_frost_jade.mp4');
+    expect(resolveCutsceneVideoUrl('plum', 'dual')).toBe('./assets/cutscenes/cutscene_dual_bond.mp4');
+    expect(resolveCutsceneVideoUrl('plum', 'ultimate', './assets/cutscenes/custom.mp4')).toBe('./assets/cutscenes/custom.mp4');
+  });
+});
+
+
 
 

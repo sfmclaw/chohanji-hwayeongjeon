@@ -64,6 +64,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'strategist',
     traitName: '아부(亞父)',
     traitDesc: '책략 성공률 +20% · 설전 논리/시세 위력 상승',
+    ultimate: {
+      id: 'ult_fanzeng',
+      name: '홍문옥결쇄파진',
+      hanja: '鴻門玉玦碎破陣',
+      description: '아부의 결단으로 화염 진법을 펼쳐 범위 내 적의 전열을 불사르고 사기를 흔든다.',
+      element: 'crimson_fire',
+      range: 3,
+      radius: 1,
+      kind: 'aoe_fire',
+      power: 78,
+      cutinLine: '옥결을 세 번 들었다! 이제 천하의 화근을 불태울 때다!',
+    },
     historicalBio:
       '거소(居鄛) 출신의 노학자로 칠순의 고령에 항량의 막하에 합류해 초 회왕 옹립을 건의하며 반진 연합의 명분을 세웠다. 항우로부터 "아버지 다음가는 스승"이라는 뜻의 아부(亞父)로 존경받았으며, 기원전 206년 홍문연(鴻門宴)에서 유방의 범상치 않은 기운을 간파하고 옥결(玉玦)을 세 번 들어 보이며 즉각 제거를 촉구했다. 그러나 항우의 우유부단으로 기회를 놓쳤고, 훗날 한나라 진평이 벌인 치밀한 이간계에 휘말려 항우의 신임을 잃자 분노 속에서 팽성으로 떠나던 중 등창이 도져 세상을 떠났다.',
     chronicleBio:
@@ -93,6 +105,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'spearman',
     traitName: '조정(調停)',
     traitDesc: '외교 설전 보정 +15% · 인접 아군 방어력 +10%',
+    ultimate: {
+      id: 'ult_xiangbo',
+      name: '홍문검무수호진',
+      hanja: '鴻門劍舞守護陣',
+      description: '귀족의 검무로 주변 아군을 감싸 실병력을 회복하고 전열을 정비한다.',
+      element: 'lotus_flute',
+      range: 2,
+      radius: 1,
+      kind: 'aoe_heal',
+      power: 66,
+      cutinLine: '내 검이 있는 한 무익한 피해는 결코 허락하지 않겠소!',
+    },
     historicalBio:
       '항우의 숙부이자 서초의 좌윤(左尹)으로, 과거 살인 사건으로 위기에 몰렸을 때 장량이 자신을 구해준 은혜를 평생 간직했다. 기원전 206년 홍문연 전날 밤 유방 진영을 찾아와 위험을 알렸고, 연회 중 항장이 유방을 찌르려 검무를 추자 스스로 칼을 뽑아 몸으로 막아선 "항장무검 의재패공(項莊舞劍 意在沛公)"의 일화를 남겼다. 훗날 항우가 유방의 부친을 삶아 죽이려 할 때도 극력 만류했으며, 초한 전쟁 종결 뒤에는 공을 인정받아 사양후(射陽侯)에 봉해지고 유씨(劉氏) 성을 하사받았다.',
     chronicleBio:
@@ -121,6 +145,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'cavalry',
     traitName: '맹돌(猛突)',
     traitDesc: '돌격 피해 +18% · 사기 저하에 강함',
+    ultimate: {
+      id: 'ult_longju',
+      name: '초강파도철기창',
+      hanja: '楚江怒濤鐵騎槍',
+      description: '서초 대사마의 맹렬한 돌격으로 전방 적진을 직선 관통한다.',
+      element: 'crimson_fire',
+      range: 2,
+      radius: 0,
+      kind: 'line_pierce',
+      power: 92,
+      cutinLine: '성난 초강의 물결처럼, 서초 철기가 적진을 꿰뚫는다!',
+    },
     historicalBio:
       '서초패왕 항우가 가장 신임한 최측근 대사마(大司馬)로, 항우 휘하의 야전 사령관 가운데서도 단연 돋보이는 충성과 용맹을 자랑했다. 기원전 204년 영포가 배신해 한나라로 기울자 단숨에 구강왕국을 평정했고, 기원전 203년 제나라 구원을 위해 20만 대군을 이끌고 유수(濰水)에서 한신과 최후의 결전을 벌였다. 그러나 한신의 거짓 패퇴와 밤사이 상류에 쌓아둔 모래주머니 수공(水攻)에 대군이 두 동강 나면서 비장한 최후를 맞았고, 그의 죽음 이후 서초는 결정적 전략 균형을 잃었다.',
     chronicleBio:
@@ -149,6 +185,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'spearman',
     traitName: '금낙(金諾)',
     traitDesc: '성채·평원 방어력 +18% · 인접 아군 상태이상 저항',
+    ultimate: {
+      id: 'ult_jibu',
+      name: '일낙천금철벽섬',
+      hanja: '一諾千金鐵壁閃',
+      description: '굳건한 신의의 방진으로 적진을 강타하고 사기를 꺾어 제압한다.',
+      element: 'azure_blade',
+      range: 2,
+      radius: 1,
+      kind: 'aoe_crush',
+      power: 78,
+      cutinLine: '계포의 약속은 천금보다 무겁다! 이 일격을 받아내 보아라!',
+    },
     historicalBio:
       '초나라 사람으로 의협심과 신의가 천하에 알려져 "황금 백 근을 얻는 것보다 계포의 승낙 한마디를 얻는 것이 낫다(一諾千金)"라는 명언을 남겼다. 항우 휘하의 핵심 장수로 여러 차례 한왕 유방을 곤경에 빠뜨렸으나, 초나라가 패망하자 유방은 천 금의 현상금을 걸어 그를 수배했다. 그럼에도 계포를 아낀 협객 주가와 하후영이 목숨을 걸고 사면을 청해 마침내 풀려났으며, 한나라 낭중(郎中)·하동 태수로 등용되어 흉노 정벌 논쟁에서도 직언을 아끼지 않는 명신이 되었다.',
     chronicleBio:
@@ -177,6 +225,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'archer',
     traitName: '신사(神射)',
     traitDesc: '원거리 명중·치명타 보정 +18% · 삼림 적성 +15%',
+    ultimate: {
+      id: 'ult_zhonglimo',
+      name: '추풍백시연환사',
+      hanja: '追風百矢連環射',
+      description: '바람을 가르는 연환 강시로 원거리 적 부대들을 일거에 관통한다.',
+      element: 'azure_blade',
+      range: 3,
+      radius: 1,
+      kind: 'aoe_crush',
+      power: 82,
+      cutinLine: '시위를 떠난 화살은 바람보다 빠르다. 빗나가지 않는다!',
+    },
     historicalBio:
       '항우가 거느린 충직한 주력 장수이자 뛰어난 지휘관으로, 형양(滎陽)·성고(成皐) 공방전에서 맹활약하며 한나라를 벼랑 끝으로 몰아넣었다. 한신과는 옛날부터 깊은 우정을 나눈 벗 사이였으나, 진평의 반간계로 항우의 의심을 사면서 전선에서 소외되었고 초나라 패망 후에는 한신에게 몸을 의탁했다. 훗날 유방이 한신을 의심해 종리매를 체포하라고 압박하자 "내가 죽으면 공(한신)도 곧 뒤따를 것"이라 비통한 유언을 남기고 스스로 목을 베어 벗의 곤경을 덜어주었다.',
     chronicleBio:
@@ -209,6 +269,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'spearman',
     traitName: '용인(用人)',
     traitDesc: '아군 전체 능력/사기 지휘 오라 · 인연 협공 확률 +10%',
+    ultimate: {
+      id: 'ult_liubang',
+      name: '약법삼장천명령',
+      hanja: '約法三章天命令',
+      description: '관중의 민심과 천명을 불러 광역 아군의 병력을 회복하고 사기를 크게 고양한다.',
+      element: 'hegemon_gold',
+      range: 3,
+      radius: 2,
+      kind: 'aoe_heal',
+      power: 76,
+      cutinLine: '살인과 약탈을 금하라! 천하의 민심이 우리 한(漢)의 방패다!',
+    },
     historicalBio:
       '패현(沛縣) 출신의 평민 정장(亭長)으로 시작해 48세라는 늦은 나이에 거병했으나, "장량은 장막 안에서 천 리 밖 승리를 정하고, 소하는 백성을 진정시켜 군량을 대며, 한신은 백만 대군을 이끄니 내가 이들을 쓸 줄 안다"며 대업의 본질을 꿰뚫은 용인술의 대가다. 기원전 206년 항우보다 먼저 함양에 입성해 살인과 약탈을 금하는 「약법삼장(約法三章)」으로 관중 민심을 얻었고, 수많은 패배와 도주 끝에도 결코 포기하지 않아 결국 해하에서 패왕 항우를 무너뜨리고 400년 한 제국의 시조 고조(高祖)에 올랐다.',
     chronicleBio:
@@ -278,6 +350,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'strategist',
     traitName: '삼략(三略)',
     traitDesc: '책략 성공률 +30% · 설전 논리/진정 압도적 우위',
+    ultimate: {
+      id: 'ult_zhangliang',
+      name: '운주유악천기진',
+      hanja: '運籌帷幄天機陣',
+      description: '태공병법의 신묘한 기운으로 범위 내 적 부대를 동결·약화시킨다.',
+      element: 'frost_jade',
+      range: 3,
+      radius: 1,
+      kind: 'aoe_freeze',
+      power: 80,
+      cutinLine: '장막 안에서 이미 천 리 밖의 승부를 결정지어 두었습니다.',
+    },
     historicalBio:
       '대대로 한(韓)나라 재상을 배출한 명문 귀족 출신으로, 조국이 진시황에게 멸망하자 박랑사(博浪沙)에서 철퇴로 시황제를 저격했다 실패하고 도피 중 하비의 다리 위에서 황석공으로부터 『태공병법』을 얻었다. 유방을 만난 뒤 홍문연 위기 타개, 한중 탈출 시 잔도 소각 건의, 해하 결전 직전 한신·팽월을 결집시키는 정치적 해법까지 결정적 순간마다 "운주유악 결승천리(運籌帷幄 決勝千里)"의 신묘한 지략을 펼쳤다. 한나라 개국 뒤에는 공적을 탐하지 않고 조용히 물러나 토사구팽의 비극을 피한 지혜의 화신이다.',
     chronicleBio:
@@ -307,6 +391,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'strategist',
     traitName: '국사(國士)',
     traitDesc: '정청 내정 산출량 +30% · 아군 병참·치유 보조',
+    ultimate: {
+      id: 'ult_xiaohe',
+      name: '관중만세보급진',
+      hanja: '關中萬歲補給陣',
+      description: '끊이지 않는 관중의 군수 수송으로 광역 아군 부대를 크게 회복시킨다.',
+      element: 'lotus_flute',
+      range: 3,
+      radius: 2,
+      kind: 'aoe_heal',
+      power: 82,
+      cutinLine: '후방의 군량은 넉넉합니다! 장병 여러분, 다시 일어서십시오!',
+    },
     historicalBio:
       '패현의 하급 관리 출신으로 유방이 함양에 입성했을 때 다른 장수들이 금은보화를 다툴 때 홀로 진나라 승상부로 달려가 호적·지리·법률 도서를 확보해 천하 경영의 기틀을 세웠다. 또한 달빛 아래 도망친 한신을 직접 쫓아가 대장군으로 천거한 안목을 보였고, 유방이 팽성·형양에서 거듭 패배하는 5년 내내 관중을 지키며 군량과 병력을 단 한 번도 끊기지 않게 보급해 제1등 개국 공신으로 책봉되었다. 훗날 그의 질서 정연한 행정은 후임 조참에게 그대로 이어져 「소규조수(蕭規曹隨)」의 고사가 되었다.',
     chronicleBio:
@@ -335,6 +431,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'strategist',
     traitName: '기계(奇計)',
     traitDesc: '적 혼란·이간 책략 성공률 +25% · 설전 궤변 위력 강화',
+    ultimate: {
+      id: 'ult_chenping',
+      name: '육출기계환영진',
+      hanja: '六出奇計幻影陣',
+      description: '치밀한 이간과 환영 계책으로 범위 내 적 부대를 혼란에 빠뜨린다.',
+      element: 'plum',
+      range: 3,
+      radius: 1,
+      kind: 'aoe_confuse',
+      power: 74,
+      cutinLine: '황금 한 줌과 기묘한 한 수면 만 군사의 의심도 족합니다.',
+    },
     historicalBio:
       '양무(陽武) 출신의 수려하고 기민한 모략가로 초나라를 떠나 위무지의 천거로 한왕 유방에게 등용되었다. 기원전 204년 항우가 형양성을 포위하자 막대한 황금으로 초나라 사신과 간첩을 매수해 항우와 범증·종리매 사이를 갈라놓는 대반간계를 성공시켜, 결국 항우가 제 팔이나 다름없는 범증을 잃게 만들었다. 그밖에도 형양성에서 여인 2천 명을 위장 출격시켜 유방을 탈출시킨 계책, 백등산 포위 해제 등 평생 여섯 차례의 기상천외한 계략(육출기계)으로 한 제국을 위기에서 구해냈다.',
     chronicleBio:
@@ -363,6 +471,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'spearman',
     traitName: '용맹(勇猛)',
     traitDesc: '기병 상성 피해 감소 · 일기토 체력/강공 보정 +15%',
+    ultimate: {
+      id: 'ult_fankuai',
+      name: '홍문패왕돌파참',
+      hanja: '鴻門覇王突破斬',
+      description: '철방패와 대검으로 인접한 적진 한가운데를 우악스럽게 분쇄한다.',
+      element: 'crimson_fire',
+      range: 1,
+      radius: 1,
+      kind: 'aoe_crush',
+      power: 90,
+      cutinLine: '홍문의 칼날도 뚫고 들어간 사내다! 모두 비켜라!',
+    },
     historicalBio:
       '패현에서 개를 잡던 호방한 장사였으나 유방의 오랜 친구이자 여치의 동생 여수의 남편(유방의 동서)으로서 개국 선봉에 섰다. 기원전 206년 홍문연에서 유방의 목숨이 경각에 달하자 철 방패를 옆구리에 끼고 위병들을 밀어젖히며 난입해, 항우가 내민 독한 술 한 말과 생돼지 넓적다리를 칼로 썰어 씹어 삼키며 항우를 당당히 꾸짖는 불멸의 용기를 보였다. 이후 수많은 공성전에서 선두에 서서 공적을 세우고 무양후에 올랐다.',
     chronicleBio:
@@ -391,6 +511,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'spearman',
     traitName: '철벽(鐵壁)',
     traitDesc: '물리 방어력 +20% · 공성·성채 돌파 피해 상승',
+    ultimate: {
+      id: 'ult_caocan',
+      name: '백전철갑질풍격',
+      hanja: '百戰鐵甲疾風擊',
+      description: '일흔 번의 공성전 경험을 담은 강철 돌격으로 적 방진을 휩쓴다.',
+      element: 'azure_blade',
+      range: 2,
+      radius: 1,
+      kind: 'aoe_crush',
+      power: 84,
+      cutinLine: '일흔 번의 승전이 헛되지 않음을 이 창으로 증명하겠다!',
+    },
     historicalBio:
       '패현의 옥리 출신으로 유방과 함께 거병한 이래 초한 전쟁 내내 한신과 더불어 70여 개의 성을 함락시키고 제후국 둘을 무너뜨리며 온몸에 70군데가 넘는 칼자국을 새긴 한나라 제2등 개국 공신이다. 제나라 승상으로 부임한 뒤에는 백성을 괴롭히지 않고 평온을 유지하는 황로학(黃老學) 무위이치를 실천했고, 소하가 타계하며 후임으로 천거하자 소하의 법령을 한 글자도 바꾸지 않고 그대로 지켜 「소규조수(蕭規曹隨)」의 명재상으로 역사에 빛났다.',
     chronicleBio:
@@ -423,6 +555,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'spearman',
     traitName: '비장(悲壯)',
     traitDesc: '성채 방어력 +25% · 병력 열세 시 반격 피해 +18%',
+    ultimate: {
+      id: 'ult_zhanghan',
+      name: '여산형도철벽진',
+      hanja: '驪山刑徒鐵壁陣',
+      description: '진나라 최후 명장의 결사 반격으로 주변 적진을 묵직하게 분쇄한다.',
+      element: 'hegemon_gold',
+      range: 2,
+      radius: 1,
+      kind: 'aoe_crush',
+      power: 84,
+      cutinLine: '제국은 저물었어도 이 장한의 칼끝은 아직 무너지지 않았다!',
+    },
     historicalBio:
       '진 제국 최후의 명장으로 진승·오광의 난과 항량·위나라의 봉기가 중원을 뒤덮었을 때 여산(驪山)의 죄수·노역병 20여 만 명을 급히 무장시켜 기적적인 연승을 거두며 기울어진 제국을 홀로 떠받쳤다. 그러나 기원전 207년 거록 대전에서 항우에게 패한 뒤 조정의 간신 조고가 죄를 물으려 하자 결국 20만 대군과 함께 항우에게 항복했고, 항우가 그 병사들을 생매장(신안 대학살)하자 깊은 죄책감 속에 관중 서쪽의 옹왕(雍王)이 되었다. 훗날 한신의 암도진창 기습에 끝까지 맞서 싸우다 폐구(廢丘) 성에서 장렬히 전사했다.',
     chronicleBio:
@@ -451,6 +595,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'cavalry',
     traitName: '광돌(狂突)',
     traitDesc: '돌격 및 치명타 피해 +22% · 일기토 강공 위력 대폭 상승',
+    ultimate: {
+      id: 'ult_yingbu',
+      name: '구강뇌화광돌격',
+      hanja: '九江雷火狂突擊',
+      description: '광전사의 맹돌격으로 불꽃 같은 충격파를 터뜨려 적진을 궤멸한다.',
+      element: 'crimson_fire',
+      range: 2,
+      radius: 1,
+      kind: 'aoe_crush',
+      power: 95,
+      cutinLine: '하하! 피가 끓어오른다! 구강왕 영포의 길을 막지 마라!',
+    },
     historicalBio:
       '젊은 시절 얼굴에 먹물로 죄를 새기는 경형(黥刑)을 받아 경포(黥布)라 불렸으며, 도망친 죄수들과 함께 강호에서 무력을 떨친 초한 최강의 돌격 맹장이다. 거록 전투에서 항우의 최선봉으로 활약해 맹명을 날렸으나, 항우가 팽성으로 돌아간 뒤 구강왕으로 소외되자 기원전 204년 수하(隨何)의 설득에 응해 한나라로 전향하며 천하 균형을 크게 흔들었다. 훗날 회남왕에 올랐으나 한신·팽월이 숙청되는 것을 보고 두려움에 반란을 일으켰다 패배해 최후를 맞았다.',
     chronicleBio:
@@ -479,6 +635,18 @@ export const MALE_OFFICERS: Officer[] = [
     unitClass: 'archer',
     traitName: '유격(游擊)',
     traitDesc: '삼림·초원·교량 이동 비용 감소 · 적 군량·사기 교란 +20%',
+    ultimate: {
+      id: 'ult_pengyue',
+      name: '양지안개기습시',
+      hanja: '梁地煙霧奇襲矢',
+      description: '갈대밭 안개 속 기습 사격으로 적 부대를 혼란시키고 보급을 교란한다.',
+      element: 'frost_jade',
+      range: 3,
+      radius: 1,
+      kind: 'aoe_confuse',
+      power: 76,
+      cutinLine: '갈대밭이 흔들릴 땐 이미 등 뒤의 진영이 무너진 뒤지.',
+    },
     historicalBio:
       '창읍(昌邑) 거택의 어부 출신으로 갈대밭을 무대로 무리를 이끌며, 정면 결전을 피하고 적의 보급선과 후방 성읍만 신출귀몰하게 치는 고대 유격전의 원조로 평가받는다. 항우가 유방과 형양·성고에서 대치하는 동안 수차례 초나라 배후인 양(梁)나라 땅을 휘저어 항우가 앞뒤로 회군하게 만들었고, 기원전 202년 해하 결전에서도 유방의 영토 약속(양왕 책봉)을 받아 한신과 합류해 패왕군을 완전히 고립시켰다. 한신·영포와 함께 한나라 개국 삼대 이성왕(異姓王)으로 불린다.',
     chronicleBio:

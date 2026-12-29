@@ -812,7 +812,7 @@ export const TUTORIAL_SKIRMISH_STAGE: TacticalStageDef = {
   },
   chuAllies: [
     { officerId: 'xiangyu', x: 3, y: 6 },
-    { officerId: 'fanzeng', x: 2, y: 7 },
+    { officerId: 'yuji', x: 1, y: 7 },
   ],
   chuEnemies: [
     { officerId: 'caocan', x: 5, y: 4 },
@@ -820,7 +820,7 @@ export const TUTORIAL_SKIRMISH_STAGE: TacticalStageDef = {
   ],
   hanAllies: [
     { officerId: 'hanxin', x: 3, y: 6 },
-    { officerId: 'zhangliang', x: 2, y: 7 },
+    { officerId: 'xufu', x: 1, y: 7 },
   ],
   hanEnemies: [
     { officerId: 'zhonglimo', x: 5, y: 4 },
@@ -828,18 +828,18 @@ export const TUTORIAL_SKIRMISH_STAGE: TacticalStageDef = {
   ],
   diplomacyTargetId: 'zhonglimo',
   introChu: [
-    { speakerId: 'fanzeng', text: '대왕, 오늘은 병참고(倉)와 보물상자(寶), 측·배후 기습과 단기접전을 손쉽게 익히는 3합 교습전입니다.' },
-    { speakerId: 'xiangyu', text: '좋다! 아군 투지가 이미 충만하니 오의와 단기접전을 마음껏 시험해 보자꾸나!' },
+    { speakerId: 'yuji', text: '대왕, 오늘은 병참고(倉)·보물상자(寶)와 측·배후 기습, 그리고 제 오의와 단기접전을 익히는 3합 교습전입니다.' },
+    { speakerId: 'xiangyu', text: '좋다! 아군 투지가 100으로 충만하니 우희의 연환무 컷신과 패왕참을 마음껏 시험해 보자꾸나!' },
   ],
   introHan: [
-    { speakerId: 'zhangliang', text: '처음 전장에 오신 주공을 위해 ① 기동·보급 ② 측·배후 공격 ③ 책략·단기접전 3대 과제를 준비했습니다.' },
-    { speakerId: 'hanxin', text: '상단 과제 체크를 따라 한 수씩 움직이시면 금세 명장의 감각을 익히실 겁니다!' },
+    { speakerId: 'xufu', text: '처음 전장에 오신 주공을 위해 ① 기동·보급 ② 측·배후 공격 ③ 책략·오의·단기접전 3대 과제를 준비했습니다.' },
+    { speakerId: 'hanxin', text: '허부의 홍련 화계와 제 배수사면 컷신을 직접 펼쳐 보며 명장의 감각을 익혀 보십시오!' },
   ],
   outroChu: [
-    { speakerId: 'fanzeng', text: '훌륭합니다! 이제 본 전역에 나가셔도 패왕의 병법을 거침없이 펼치실 수 있습니다.' },
+    { speakerId: 'yuji', text: '훌륭하옵니다! 이제 본 전역에 나가셔도 패왕과 화영의 병법을 거침없이 펼치실 수 있습니다.' },
   ],
   outroHan: [
-    { speakerId: 'zhangliang', text: '완벽합니다! 첫 교습 정착 포상으로 군자금 300냥과 회복약초를 군막에 보내드립니다.' },
+    { speakerId: 'xufu', text: '완벽합니다! 첫 교습 정착 포상으로 군자금 300냥과 회복약초를 군막에 보내드립니다.' },
   ],
 };
 

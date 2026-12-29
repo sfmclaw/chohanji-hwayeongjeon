@@ -139,6 +139,8 @@ export interface StageChestDef {
   label: string;
 }
 
+export type CutsceneKind = 'ultimate' | 'dual' | 'stratagem' | 'duel_arcane' | 'debate_special' | 'critical';
+
 export interface UltimateSkill {
   id: string;
   name: string;
@@ -150,6 +152,7 @@ export interface UltimateSkill {
   kind: 'aoe_fire' | 'aoe_freeze' | 'aoe_confuse' | 'aoe_heal' | 'line_pierce' | 'aoe_crush';
   power: number;
   cutinLine: string;
+  cutsceneVideoUrl?: string; // 개별 오의 커스텀 영상 경로 (옵션)
 }
 
 export interface OfficerLines {
@@ -171,6 +174,7 @@ export interface Officer {
   isFullBody: boolean;     // 투명 전신 보유 여부 (여성 24인)
   fullBodyUrl?: string;    // ./assets/characters/<id>_full.webp
   altBgUrl?: string;       // ./assets/characters/<id>_alt_bg.webp (허부 등)
+  cutsceneVideoUrl?: string; // 개별 장수 커스텀 컷신 MP4 경로 (옵션)
   bustUrl: string;         // ./assets/characters/<id>_bust.webp 또는 ./assets/portraits/<id>.webp
   auraColor: string;       // 배후 문장 오라 컬러 (코에이 오방색 계열)
   stats: KoeiStats;

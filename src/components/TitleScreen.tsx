@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, FolderOpen, HelpCircle, Play, Settings, Sparkles, Swords, Zap } from 'lucide-react';
+import { BookOpen, FolderOpen, HelpCircle, Play, Settings, Sparkles, Swords, Volume2, Zap } from 'lucide-react';
 import { OFFICER_MAP } from '../data/officers';
 import type { MetaProgressionState } from '../engine/metaEngine';
 import { computeCodexCompletionBonuses } from '../engine/metaEngine';
@@ -11,6 +11,8 @@ interface TitleScreenProps {
   selectedDifficulty: DifficultyId;
   hasSave: boolean;
   hasBattleCheckpoint?: boolean;
+  audioUnlocked?: boolean;
+  muted?: boolean;
   meta?: MetaProgressionState;
   ngPlusEnabled?: boolean;
   onToggleNgPlus?: () => void;
@@ -23,6 +25,7 @@ interface TitleScreenProps {
   onOpenCodex: () => void;
   onOpenGuide: () => void;
   onOpenSettings?: () => void;
+  onUnlockAudio?: () => void;
 }
 
 const DIFFICULTIES: Array<{ id: DifficultyId; label: string; hint: string }> = [
@@ -36,6 +39,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   selectedDifficulty,
   hasSave,
   hasBattleCheckpoint = false,
+  audioUnlocked = true,
+  muted = false,
   meta,
   ngPlusEnabled = false,
   onToggleNgPlus,
@@ -48,6 +53,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenCodex,
   onOpenGuide,
   onOpenSettings,
+  onUnlockAudio,
 }) => {
   const yuji = OFFICER_MAP.yuji;
   const lvzhi = OFFICER_MAP.lvzhi;
@@ -72,9 +78,20 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* 중앙 타이틀 & 진영 선택 */}
       <div className="title-content koei-frame">
-        <div className="title-kicker">楚漢志 花影傳 · KOEI HYBRID SRPG · v2.4</div>
+        <div className="title-kicker">楚漢志 花影傳 · KOEI HYBRID SRPG · v2.5</div>
         <h1 className="title-main">초한지 화영전</h1>
         <p className="title-subtitle">패왕과 여걸의 천하쟁패록</p>
+
+        {!muted && !audioUnlocked && (
+          <button
+            id="audio-unlock-pill"
+            type="button"
+            className="audio-unlock-pill"
+            onClick={onUnlockAudio}
+          >
+            <Volume2 size={13} /> 화면을 터치하면 초한 국악 BGM이 시작됩니다
+          </button>
+        )}
 
         {meta && codexBonus && (
           <div className="title-meta-bar">

@@ -33,6 +33,7 @@ import {
 } from '../engine/battleCheckpointEngine';
 import { computeGarrisonEffects } from '../engine/domesticEngine';
 import { triggerHaptic, type UserSettingsState } from '../engine/settingsEngine';
+import { shouldPlayCutscene } from '../engine/settingsEngine';
 import {
   ANGLE_LABEL,
   applyStratagem,
@@ -78,18 +79,20 @@ import type {
   BattleSummaryPayload,
   CombatPreview,
   ConsumableId,
+  CutsceneKind,
   DualBondSkill,
   GameState,
   IsoDirection,
   Officer,
   TacticalUnit,
   TerrainType,
+  UltimateElement,
 } from '../types/game';
 import { BattleClashOverlay } from './BattleClashOverlay';
 import { DebateModal } from './DebateModal';
 import { DuelModal } from './DuelModal';
 import { FullBodyStage } from './FullBodyStage';
-import { UltimateCutinOverlay } from './UltimateCutinOverlay';
+import { SpecialCutinOverlay } from './SpecialCutinOverlay';
 
 interface TacticalBoardViewProps {
   state: GameState;
@@ -249,6 +252,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
 
   const hapticsOn = userSettings?.hapticsEnabled ?? true;
   const showKbd = userSettings?.showKeyboardHints ?? true;
+  const cutsceneScope = userSettings?.cutsceneScope ?? 'all';
 
   const [selectedUid, setSelectedUid] = useState<string | null>(() =>
     units.find((u) => u.side === 'ally' && u.hp > 0)?.uid ?? null,
@@ -264,15 +268,21 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   const mapAssetsRef = useRef<MapAssetBundle>(createEmptyMapAssetBundle());
   const roadSegments = useMemo(() => computeRoadGraph(stage.grid), [stage.grid]);
 
-  // 연출 모달 상태
+  // 연출 모달 상태 (단독 오의 · 합체 오의 · 책략 · 치명타 영상/여걸 3단 컷신)
   const [cutinData, setCutinData] = useState<{
+    kind: CutsceneKind;
     officer: Officer;
     partnerOfficer?: Officer;
     dualSkill?: DualBondSkill;
-    targetX: number;
-    targetY: number;
-    casterUid: string;
+    title?: string;
+    hanja?: string;
+    line?: string;
+    element?: UltimateElement;
+    targetX?: number;
+    targetY?: number;
+    casterUid?: string;
     partnerUid?: string;
+    onAfter?: () => void;
   } | null>(null);
   const [pendingClash, setPendingClash] = useState<PendingClash | null>(null);
   const [activeDuel, setActiveDuel] = useState<{ allyUid: string; enemyUid: string } | null>(null);
@@ -808,21 +818,42 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       checkBattleState(nextUnits, turn);
     };
 
-    setPendingClash({
-      attacker: atkOff,
-      defender: defOff,
-      attackerSide: attacker.side,
-      attackerTroopsBefore: attacker.hp,
-      defenderTroopsBefore: defender.hp,
-      damage: res.damage,
-      counterDamage: res.counterDamage,
-      angle: res.angle,
-      isCritical: res.isCritical,
-      onDone: () => {
-        setPendingClash(null);
-        applyResult();
-      },
-    });
+    const openClash = () => {
+      setPendingClash({
+        attacker: atkOff,
+        defender: defOff,
+        attackerSide: attacker.side,
+        attackerTroopsBefore: attacker.hp,
+        defenderTroopsBefore: defender.hp,
+        damage: res.damage,
+        counterDamage: res.counterDamage,
+        angle: res.angle,
+        isCritical: res.isCritical,
+        onDone: () => {
+          setPendingClash(null);
+          applyResult();
+        },
+      });
+    };
+
+    const shouldCritCutin =
+      attacker.side === 'ally' &&
+      (res.isCritical || (res.angle === 'back' && defender.hp - res.damage <= 0)) &&
+      shouldPlayCutscene('critical', cutsceneScope);
+
+    if (shouldCritCutin) {
+      setCutinData({
+        kind: 'critical',
+        officer: atkOff,
+        title: res.angle === 'back' ? '배후 절명 일격' : '회심 치명 일격',
+        hanja: res.angle === 'back' ? '背後絶擊' : '會心一擊',
+        line: atkOff.lines.attack,
+        element: atkOff.ultimate?.element ?? (atkOff.gender === 'female' ? 'plum' : 'azure_blade'),
+        onAfter: openClash,
+      });
+    } else {
+      openClash();
+    }
   };
 
   // 타일 클릭(탭) 처리
@@ -845,79 +876,118 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       }
 
       if (actionMode === 'stratagem') {
-        const stratRes = applyStratagem(
-          selectedUnit,
-          occupant,
-          activeStratagem,
-          grid,
-          state.equippedTreasures,
-          state.officerProgress,
-        );
-        addProjectile(
-          selectedUnit.x,
-          selectedUnit.y,
-          occupant.x,
-          occupant.y,
-          activeStratagem === 'fire' ? 'fire' : activeStratagem === 'freeze' ? 'ice' : 'heal',
-        );
-        audioEngine.playSfx(activeStratagem === 'fire' ? 'fire' : 'heal');
-        triggerHaptic(22, hapticsOn);
-        if (stage.isTutorialSkirmish) {
-          setSkirmishTasks((t) => ({ ...t, specialUsed: true }));
-        }
-        const stratExp = Math.round(stratRes.expGain * (state.warDoctrine === 'spoils_hunt' ? 1.2 : 1));
-        const { updatedUnit: expCaster, leveledUp } = grantUnitExp(
-          {
-            ...selectedUnit,
-            mp: Math.max(0, selectedUnit.mp - stratRes.mpCost),
-            hasActed: true,
-            spirit: Math.min(100, selectedUnit.spirit + 22),
-            isoFacing: vectorToIsoDirection(occupant.x - selectedUnit.x, occupant.y - selectedUnit.y),
-          },
-          stratExp,
-        );
-        const nextUnits = units.map((u) => {
-          if (u.uid === occupant.uid && u.uid === selectedUnit.uid) {
-            return {
-              ...expCaster,
-              hp: stratRes.updatedTarget.hp,
-              statuses: stratRes.updatedTarget.statuses,
-              morale: stratRes.updatedTarget.morale,
-            };
+        const sDef = STRATAGEMS.find((s) => s.id === activeStratagem)!;
+        const executeStratagem = () => {
+          const stratRes = applyStratagem(
+            selectedUnit,
+            occupant,
+            activeStratagem,
+            grid,
+            state.equippedTreasures,
+            state.officerProgress,
+          );
+          addProjectile(
+            selectedUnit.x,
+            selectedUnit.y,
+            occupant.x,
+            occupant.y,
+            activeStratagem === 'fire' ? 'fire' : activeStratagem === 'freeze' ? 'ice' : 'heal',
+          );
+          audioEngine.playSfx(
+            activeStratagem === 'fire'
+              ? 'fire'
+              : activeStratagem === 'freeze'
+                ? 'ice'
+                : activeStratagem === 'cheer'
+                  ? 'charm'
+                  : 'heal',
+          );
+          triggerHaptic(22, hapticsOn);
+          if (stage.isTutorialSkirmish) {
+            setSkirmishTasks((t) => ({ ...t, specialUsed: true }));
           }
-          if (u.uid === occupant.uid) return stratRes.updatedTarget;
-          if (u.uid === selectedUnit.uid) return expCaster;
-          return u;
-        });
-        const isMonarch = occupant.officerId === 'xiangyu' || occupant.officerId === 'liubang';
-        if (occupant.side === 'enemy' && occupant.hp > 0 && stratRes.updatedTarget.hp <= 0 && !isMonarch && Math.random() < 0.4) {
-          setCapturedOfficerIds((prev) => (prev.includes(occupant.officerId) ? prev : [...prev, occupant.officerId]));
-          addPopup(occupant.x, occupant.y - 0.5, '생포 성공!', '#ffd778', 1.15);
-          pushLog(`【포로 생포】 책략 격파 혼란 중 ${OFFICER_MAP[occupant.officerId]?.name ?? occupant.officerId}을(를) 생포했습니다!`);
+          const stratExp = Math.round(stratRes.expGain * (state.warDoctrine === 'spoils_hunt' ? 1.2 : 1));
+          const { updatedUnit: expCaster, leveledUp } = grantUnitExp(
+            {
+              ...selectedUnit,
+              mp: Math.max(0, selectedUnit.mp - stratRes.mpCost),
+              hasActed: true,
+              spirit: Math.min(100, selectedUnit.spirit + 22),
+              isoFacing: vectorToIsoDirection(occupant.x - selectedUnit.x, occupant.y - selectedUnit.y),
+            },
+            stratExp,
+          );
+          const nextUnits = units.map((u) => {
+            if (u.uid === occupant.uid && u.uid === selectedUnit.uid) {
+              return {
+                ...expCaster,
+                hp: stratRes.updatedTarget.hp,
+                statuses: stratRes.updatedTarget.statuses,
+                morale: stratRes.updatedTarget.morale,
+              };
+            }
+            if (u.uid === occupant.uid) return stratRes.updatedTarget;
+            if (u.uid === selectedUnit.uid) return expCaster;
+            return u;
+          });
+          const isMonarch = occupant.officerId === 'xiangyu' || occupant.officerId === 'liubang';
+          if (occupant.side === 'enemy' && occupant.hp > 0 && stratRes.updatedTarget.hp <= 0 && !isMonarch && Math.random() < 0.4) {
+            setCapturedOfficerIds((prev) => (prev.includes(occupant.officerId) ? prev : [...prev, occupant.officerId]));
+            addPopup(occupant.x, occupant.y - 0.5, '생포 성공!', '#ffd778', 1.15);
+            pushLog(`【포로 생포】 책략 격파 혼란 중 ${OFFICER_MAP[occupant.officerId]?.name ?? occupant.officerId}을(를) 생포했습니다!`);
+          }
+          setUnits(nextUnits);
+          setGrid(stratRes.nextGrid);
+          addPopup(
+            occupant.x,
+            occupant.y,
+            activeStratagem === 'heal'
+              ? `+${stratRes.amount.toLocaleString()}`
+              : activeStratagem === 'cheer'
+                ? '재행동!'
+                : `-${stratRes.amount.toLocaleString()}`,
+            activeStratagem === 'heal' ? '#7ef0a6' : '#ffad5c',
+          );
+          if (leveledUp) addPopup(selectedUnit.x, selectedUnit.y - 0.6, `LEVEL UP! Lv.${expCaster.level}`, '#ffe985', 1.2);
+          pushLog(stratRes.log);
+          setUndoSnap(null);
+          setActionMode('move');
+          checkBattleState(nextUnits, turn);
+        };
+
+        if (shouldPlayCutscene('stratagem', cutsceneScope)) {
+          setCutinData({
+            kind: 'stratagem',
+            officer: selectedOfficer,
+            title: sDef.name,
+            hanja:
+              activeStratagem === 'fire'
+                ? '紅蓮火計'
+                : activeStratagem === 'freeze'
+                  ? '玄氷水計'
+                  : activeStratagem === 'heal'
+                    ? '淸音治癒'
+                    : '傾國鼓舞',
+            line: selectedOfficer.lines.attack,
+            element:
+              activeStratagem === 'fire'
+                ? 'crimson_fire'
+                : activeStratagem === 'freeze'
+                  ? 'frost_jade'
+                  : activeStratagem === 'heal'
+                    ? 'lotus_flute'
+                    : 'plum',
+            onAfter: executeStratagem,
+          });
+        } else {
+          executeStratagem();
         }
-        setUnits(nextUnits);
-        setGrid(stratRes.nextGrid);
-        addPopup(
-          occupant.x,
-          occupant.y,
-          activeStratagem === 'heal'
-            ? `+${stratRes.amount.toLocaleString()}`
-            : activeStratagem === 'cheer'
-              ? '재행동!'
-              : `-${stratRes.amount.toLocaleString()}`,
-          activeStratagem === 'heal' ? '#7ef0a6' : '#ffad5c',
-        );
-        if (leveledUp) addPopup(selectedUnit.x, selectedUnit.y - 0.6, `LEVEL UP! Lv.${expCaster.level}`, '#ffe985', 1.2);
-        pushLog(stratRes.log);
-        setUndoSnap(null);
-        setActionMode('move');
-        checkBattleState(nextUnits, turn);
         return;
       }
 
       if (actionMode === 'ultimate' && selectedOfficer?.ultimate) {
-        audioEngine.playSfx('fire');
         setCutinData({
+          kind: 'ultimate',
           officer: selectedOfficer,
           targetX: occupant.x,
           targetY: occupant.y,
@@ -930,8 +1000,8 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
         const partner = units.find((u) => u.uid === activeDualInfo.partnerUid);
         const partnerOff = partner ? OFFICER_MAP[partner.officerId] : undefined;
         if (partner && partnerOff) {
-          audioEngine.playSfx('drum');
           setCutinData({
+            kind: 'dual',
             officer: selectedOfficer,
             partnerOfficer: partnerOff,
             dualSkill: activeDualInfo.skill,
@@ -1174,11 +1244,17 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     checkBattleState(allyStart.nextUnits, nextTurn);
   };
 
-  // 오의 / 합체 오의 컷인 종료 처리
+  // 오의 / 합체 오의 / 책략 / 치명타 컷인 종료 처리
   const handleCutinComplete = () => {
     if (!cutinData) return;
+    if (cutinData.onAfter) {
+      const nextAction = cutinData.onAfter;
+      setCutinData(null);
+      nextAction();
+      return;
+    }
     const caster = units.find((u) => u.uid === cutinData.casterUid);
-    if (!caster) {
+    if (!caster || cutinData.targetX === undefined || cutinData.targetY === undefined) {
       setCutinData(null);
       return;
     }
@@ -2021,12 +2097,17 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
         />
       )}
 
-      {/* 단독/2인 합체 오의 컷인 */}
+      {/* 단독/합체 오의 · 책략 · 치명타 시네마틱 영상 컷인 */}
       {cutinData && (
-        <UltimateCutinOverlay
+        <SpecialCutinOverlay
+          kind={cutinData.kind}
           officer={cutinData.officer}
           partnerOfficer={cutinData.partnerOfficer}
           dualSkill={cutinData.dualSkill}
+          title={cutinData.title}
+          hanja={cutinData.hanja}
+          line={cutinData.line}
+          element={cutinData.element}
           onComplete={handleCutinComplete}
         />
       )}
@@ -2042,6 +2123,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
             enemyId={e.officerId}
             equippedTreasures={state.equippedTreasures}
             officerProgress={state.officerProgress}
+            cutsceneScope={cutsceneScope}
             onFinish={handleDuelFinish}
           />
         );
@@ -2059,6 +2141,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
             purpose="battle"
             equippedTreasures={state.equippedTreasures}
             officerProgress={state.officerProgress}
+            cutsceneScope={cutsceneScope}
             onFinish={handlePersuadeFinish}
           />
         );

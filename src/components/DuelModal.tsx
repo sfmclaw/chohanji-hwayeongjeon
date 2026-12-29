@@ -1,16 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Swords } from 'lucide-react';
 import { OFFICER_MAP } from '../data/officers';
 import { audioEngine } from '../engine/audioEngine';
 import { DUEL_CMD_LABEL, initDuel, stepDuelRound } from '../engine/duelAndDebateEngine';
+import { shouldPlayCutscene, type CutsceneScopeId } from '../engine/settingsEngine';
 import type { DuelCommand, DuelState, OfficerProgress } from '../types/game';
 import { FullBodyStage } from './FullBodyStage';
+import { SpecialCutinOverlay } from './SpecialCutinOverlay';
 
 interface DuelModalProps {
   allyId: string;
   enemyId: string;
   equippedTreasures: Record<string, string>;
   officerProgress?: Record<string, OfficerProgress>;
+  cutsceneScope?: CutsceneScopeId;
   onFinish: (result: 'ally' | 'enemy' | 'draw') => void;
 }
 
@@ -26,17 +29,38 @@ export const DuelModal: React.FC<DuelModalProps> = ({
   enemyId,
   equippedTreasures,
   officerProgress = {},
+  cutsceneScope = 'all',
   onFinish,
 }) => {
   const [duel, setDuel] = useState<DuelState>(() =>
     initDuel(allyId, enemyId, equippedTreasures, officerProgress),
   );
+  const [pendingArcane, setPendingArcane] = useState<boolean>(false);
   const ally = OFFICER_MAP[allyId];
   const enemy = OFFICER_MAP[enemyId];
 
+  useEffect(() => {
+    audioEngine.pushTemporaryBgm('duel');
+    return () => {
+      audioEngine.popTemporaryBgm('battle');
+    };
+  }, []);
+
+  const executeRound = (cmd: DuelCommand) => {
+    const next = stepDuelRound(duel, cmd, equippedTreasures, undefined, Math.random, officerProgress);
+    setDuel(next);
+    if (next.finished) {
+      audioEngine.playSfx(next.winner === 'ally' ? 'fanfare' : 'drum');
+    }
+  };
+
   const handleCmd = (cmd: DuelCommand) => {
-    audioEngine.playSfx(cmd === 'arcane' ? 'fire' : 'sword');
-    setDuel((prev) => stepDuelRound(prev, cmd, equippedTreasures, undefined, Math.random, officerProgress));
+    if (cmd === 'arcane' && duel.allySpirit >= 50 && shouldPlayCutscene('duel_arcane', cutsceneScope)) {
+      setPendingArcane(true);
+      return;
+    }
+    audioEngine.playSfx(cmd === 'arcane' ? 'crit' : 'sword');
+    executeRound(cmd);
   };
 
   return (
@@ -123,6 +147,21 @@ export const DuelModal: React.FC<DuelModalProps> = ({
           </div>
         </div>
       </div>
+
+      {pendingArcane && (
+        <SpecialCutinOverlay
+          kind="duel_arcane"
+          officer={ally}
+          title={`${ally.name} · 필살 비기`}
+          hanja="秘技無雙"
+          line={ally.ultimate?.cutinLine ?? ally.lines.duelStart}
+          element={ally.ultimate?.element ?? (ally.gender === 'female' ? 'plum' : 'azure_blade')}
+          onComplete={() => {
+            setPendingArcane(false);
+            executeRound('arcane');
+          }}
+        />
+      )}
     </div>
   );
 };

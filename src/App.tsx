@@ -75,7 +75,7 @@ import type {
 import { TitleScreen } from './components/TitleScreen';
 import type { GuideTabId } from './components/tutorial/TutorialGuideModal';
 
-// v2.4.0 코드 스플리팅: 초기 타이틀 번들 경량화를 위해 주요 화면·모달 지연 로딩
+// v2.5.0 코드 스플리팅: 초기 타이틀 번들 경량화를 위해 주요 화면·모달 지연 로딩
 const BondDialogueModal = lazy(() => import('./components/BondDialogueModal'));
 const CouncilView = lazy(() => import('./components/CouncilView'));
 const DebateModal = lazy(() => import('./components/DebateModal'));
@@ -103,8 +103,9 @@ export const App: React.FC = () => {
   const [prisonerOfficerId, setPrisonerOfficerId] = useState<string | null>(null);
   const [prisonerDebateId, setPrisonerDebateId] = useState<string | null>(null);
   const [saveExists, setSaveExists] = useState(() => hasAnySave());
+  const [audioUnlocked, setAudioUnlocked] = useState(() => audioEngine.isUnlocked());
 
-  // v2.4.0 환경설정 · 메타 영구 progression · 체크포인트 복구
+  // v2.5.0 환경설정 · 메타 영구 progression · 체크포인트 복구
   const [userSettings, setUserSettings] = useState<UserSettingsState>(() => loadUserSettings());
   const [meta, setMeta] = useState<MetaProgressionState>(() => loadMetaProgression());
   const [ngPlusEnabled, setNgPlusEnabled] = useState(() => loadMetaProgression().clearCount > 0);
@@ -117,20 +118,32 @@ export const App: React.FC = () => {
   const [tutorialStep, setTutorialStep] = useState(0);
   const [tutorialProgress, setTutorialProgress] = useState<TutorialProgressState>(() => loadTutorialState());
 
+  // 오디오 잠금 해제 상태 구독 (타이틀 안내 배지 연동)
+  useEffect(() => audioEngine.subscribe(() => setAudioUnlocked(audioEngine.isUnlocked())), []);
+
   // 설정 변경 즉시 DOM 글자 크기 및 오디오 볼륨 반영
   useEffect(() => {
     applySettingsToDomAndAudio(userSettings);
   }, [userSettings]);
 
+  // 전 화면 실음원 BGM 자동 전환 (타이틀 · 군막 · 전장 · 화원담소 · 엔딩 · 설전)
   useEffect(() => {
     if (!gameState) {
-      audioEngine.stopBgm();
+      audioEngine.startBgm('title');
       setTutorialMode(null);
+      return;
+    }
+    if (bondOfficerId || gameState.phase === 'ending') {
+      audioEngine.startBgm('bond');
+      return;
+    }
+    if (diploDebateOpen || prisonerDebateId) {
+      audioEngine.startBgm('duel');
       return;
     }
     if (gameState.phase === 'battle') audioEngine.startBgm('battle');
     else if (gameState.phase === 'council') audioEngine.startBgm('council');
-  }, [gameState?.phase]);
+  }, [gameState?.phase, gameState !== null, bondOfficerId, diploDebateOpen, prisonerDebateId]);
 
   // 군막 진입 시 최초 1회 입문 튜토리얼 자동 실행
   useEffect(() => {
@@ -162,12 +175,14 @@ export const App: React.FC = () => {
   };
 
   const returnToTitle = () => {
+    audioEngine.playSfx('click');
     setSavedCheckpoint(loadBattleCheckpoint());
     setActiveCheckpointToLoad(null);
     setGameState(null);
   };
 
   const openGuide = (tab: GuideTabId = 'flow') => {
+    audioEngine.playSfx('tab');
     setGuideInitialTab(tab);
     setGuideOpen(true);
   };
@@ -244,25 +259,25 @@ export const App: React.FC = () => {
 
   const handleRunDomestic = (cmd: DomesticCommandId, officerId: string) => {
     if (!gameState) return;
-    audioEngine.playSfx('click');
+    audioEngine.playSfx(cmd === 'commerce' ? 'coin' : 'click');
     commitState(executeDomesticCommand(gameState, cmd, officerId).nextState);
   };
 
   const handleAutoDomestic = () => {
     if (!gameState) return;
-    audioEngine.playSfx('drum');
+    audioEngine.playSfx('fanfare');
     commitState(autoExecuteDomesticTurn(gameState).nextState);
   };
 
   const handleAutoEquipBest = (officerId: string) => {
     if (!gameState) return;
-    audioEngine.playSfx('click');
+    audioEngine.playSfx('anvil');
     commitState(autoEquipBestStock(gameState, officerId).nextState);
   };
 
   const handleBondComplete = (choice: DialogueChoice) => {
     if (!gameState || !bondOfficerId) return;
-    audioEngine.playSfx('heal');
+    audioEngine.playSfx('charm');
     const nextBonds = addBondPoints(gameState.bonds, bondOfficerId, choice.bondDelta);
     const offName = OFFICER_MAP[bondOfficerId]?.name ?? bondOfficerId;
     commitState({
@@ -295,6 +310,7 @@ export const App: React.FC = () => {
     let msg = '';
 
     if (res === 'ally') {
+      audioEngine.playSfx('fanfare');
       if (!nextRecruited.includes(targetId)) {
         nextRecruited.push(targetId);
         msg = `외교 설전 완승! ${targetOff.name}이(가) 천하의 명분에 감복하여 휘하에 합류했습니다!`;
@@ -307,6 +323,7 @@ export const App: React.FC = () => {
         msg = '외교 설전 완승! 적 전선의 사기가 흔들려 다음 전역 적 사기 -15!';
       }
     } else {
+      audioEngine.playSfx('drum');
       msg = `외교 교섭이 결렬되어 ${targetOff.name}을(를) 설득하지 못했습니다.`;
     }
 
@@ -331,7 +348,7 @@ export const App: React.FC = () => {
     setPrisonerDebateId(null);
     const out = resolvePrisonerAction(gameState, oid, res === 'ally' ? 'debate_win' : 'debate_lose');
     if (res === 'ally') {
-      audioEngine.playSfx('heal');
+      audioEngine.playSfx('fanfare');
       setPrisonerOfficerId(null);
     }
     commitState(out.nextState);
@@ -339,6 +356,7 @@ export const App: React.FC = () => {
 
   const handleBattleEnd = (summary: BattleSummaryPayload) => {
     if (!gameState || !summary.victory) return;
+    audioEngine.playSfx('fanfare');
     clearBattleCheckpoint();
     setSavedCheckpoint(null);
     setActiveCheckpointToLoad(null);
@@ -401,7 +419,6 @@ export const App: React.FC = () => {
       if (!prev) continue;
       const updated = { ...prev, level: u.level, exp: u.exp };
       updated.maxTroops = computeMaxTroops(u.officerId, updated, gameState.domestic.training);
-      // 전멸 부대도 다음 정비 때 충원 가능하도록 최소 잔존 병력 250명
       updated.troops = Math.min(updated.maxTroops, Math.max(250, Math.round(u.troops)));
       nextProgress[u.officerId] = updated;
     }
@@ -419,7 +436,7 @@ export const App: React.FC = () => {
       nextEquipStock[eid] = (nextEquipStock[eid] ?? 0) + 1;
     }
 
-    // 정규 전역 후방 방면군 도독부 보상 (세수·군량·의용병·소모품·태수 +65 EXP & 인연 +6)
+    // 정규 전역 후방 방면군 도독부 보상
     const garrisonEffects = !summary.isTraining ? computeGarrisonEffects(gameState) : null;
     let nextBonds = gameState.bonds;
     if (garrisonEffects) {
@@ -514,6 +531,7 @@ export const App: React.FC = () => {
   };
 
   const openCodex = (id = 'yuji') => {
+    audioEngine.playSfx('tab');
     setCodexInitialId(id);
     setCodexOpen(true);
   };
@@ -534,25 +552,46 @@ export const App: React.FC = () => {
           selectedDifficulty={selectedDifficulty}
           hasSave={saveExists}
           hasBattleCheckpoint={Boolean(savedCheckpoint)}
+          audioUnlocked={audioUnlocked}
+          muted={userSettings.muted}
           meta={meta}
           ngPlusEnabled={ngPlusEnabled}
-          onToggleNgPlus={() => setNgPlusEnabled((v) => !v)}
-          onSelectFaction={setSelectedFaction}
-          onSelectDifficulty={setSelectedDifficulty}
+          onToggleNgPlus={() => {
+            audioEngine.playSfx('click');
+            setNgPlusEnabled((v) => !v);
+          }}
+          onSelectFaction={(f) => {
+            audioEngine.playSfx('click');
+            setSelectedFaction(f);
+          }}
+          onSelectDifficulty={(d) => {
+            audioEngine.playSfx('click');
+            setSelectedDifficulty(d);
+          }}
           onStartNew={() => startNewCampaign()}
           onStartSkirmish={startSkirmish}
           onResumeCheckpoint={handleResumeCheckpoint}
-          onOpenContinue={() => setSaveOpen(true)}
+          onOpenContinue={() => {
+            audioEngine.playSfx('tab');
+            setSaveOpen(true);
+          }}
           onOpenCodex={() => openCodex(selectedFaction === 'chu' ? 'yuji' : 'lvzhi')}
           onOpenGuide={() => openGuide('flow')}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            audioEngine.playSfx('tab');
+            setSettingsOpen(true);
+          }}
+          onUnlockAudio={() => {
+            audioEngine.previewBgm('title');
+            audioEngine.playSfx('charm');
+          }}
         />
       ) : (
         <>
           <header className="top-bar">
             <div className="top-bar-brand">
               <span className="seal-stamp">{gameState.faction === 'chu' ? '楚' : '漢'}</span>
-              <span>초한지 화영전 v2.4</span>
+              <span>초한지 화영전 v2.5</span>
               <span style={{ fontSize: '0.78rem', color: '#c2b296', fontWeight: 400 }}>
                 {gameState.chapter}/6장 · {activeStage?.locationName}
               </span>
@@ -574,14 +613,24 @@ export const App: React.FC = () => {
               >
                 <BookOpen size={14} /> 40인 열전
               </button>
-              <button type="button" className="btn-koei btn-koei-sm" onClick={() => setSaveOpen(true)}>
+              <button
+                type="button"
+                className="btn-koei btn-koei-sm"
+                onClick={() => {
+                  audioEngine.playSfx('tab');
+                  setSaveOpen(true);
+                }}
+              >
                 <Save size={14} /> 기록첩
               </button>
               <button
                 id="btn-topbar-settings"
                 type="button"
                 className="btn-koei btn-koei-sm"
-                onClick={() => setSettingsOpen(true)}
+                onClick={() => {
+                  audioEngine.playSfx('tab');
+                  setSettingsOpen(true);
+                }}
               >
                 <Settings size={14} /> 설정
               </button>
@@ -608,10 +657,17 @@ export const App: React.FC = () => {
                 }
                 onRunDomestic={handleRunDomestic}
                 onAutoDomestic={handleAutoDomestic}
-                onOpenBond={(oid) => setBondOfficerId(oid)}
-                onOpenDiplomacy={() => setDiploDebateOpen(true)}
+                onOpenBond={(oid) => {
+                  audioEngine.playSfx('charm');
+                  setBondOfficerId(oid);
+                }}
+                onOpenDiplomacy={() => {
+                  audioEngine.playSfx('drum');
+                  setDiploDebateOpen(true);
+                }}
                 onOpenCodex={openCodex}
                 onStartBattle={(chapterOverride) => {
+                  audioEngine.playSfx('drum');
                   if (tutorialMode === 'council') closeTutorial('council');
                   setActiveCheckpointToLoad(null);
                   const targetCh = chapterOverride !== undefined ? chapterOverride : gameState.chapter;
@@ -619,30 +675,80 @@ export const App: React.FC = () => {
                   setGameState({ ...gameState, phase: 'battle' });
                 }}
                 onToggleDeploy={(oid) => {
+                  audioEngine.playSfx('click');
                   const maxSlots = getStageByChapter(gameState.chapter).maxDeploySlots ?? 7;
                   commitState(toggleDeployOfficer(gameState, oid, maxSlots).nextState);
                 }}
-                onReplenishOfficer={(oid) => commitState(replenishOfficerTroops(gameState, oid).nextState)}
-                onReplenishAll={() => commitState(replenishAllDeployedTroops(gameState).nextState)}
-                onBuyEquipment={(itemId) => commitState(buyEquipment(gameState, itemId).nextState)}
-                onBuyAndEquip={(oid, itemId) => commitState(buyAndEquipBlacksmithItem(gameState, oid, itemId).nextState)}
-                onEquipBlacksmith={(oid, itemId) => commitState(equipBlacksmithItem(gameState, oid, itemId).nextState)}
+                onReplenishOfficer={(oid) => {
+                  audioEngine.playSfx('drum');
+                  commitState(replenishOfficerTroops(gameState, oid).nextState);
+                }}
+                onReplenishAll={() => {
+                  audioEngine.playSfx('drum');
+                  commitState(replenishAllDeployedTroops(gameState).nextState);
+                }}
+                onBuyEquipment={(itemId) => {
+                  audioEngine.playSfx('coin');
+                  commitState(buyEquipment(gameState, itemId).nextState);
+                }}
+                onBuyAndEquip={(oid, itemId) => {
+                  audioEngine.playSfx('coin');
+                  commitState(buyAndEquipBlacksmithItem(gameState, oid, itemId).nextState);
+                }}
+                onEquipBlacksmith={(oid, itemId) => {
+                  audioEngine.playSfx('anvil');
+                  commitState(equipBlacksmithItem(gameState, oid, itemId).nextState);
+                }}
                 onAutoEquipBest={handleAutoEquipBest}
-                onForgeEquipment={(oid, slot) => commitState(forgeOfficerEquipment(gameState, oid, slot).nextState)}
-                onBuyConsumable={(cid) => commitState(buyConsumable(gameState, cid, 1).nextState)}
-                onEquipTreasure={(oid, tid) => commitState(equipTreasure(gameState, oid, tid))}
-                onPromoteRank={(oid) => commitState(promoteOfficerRank(gameState, oid).nextState)}
-                onPromoteClass={(oid) => commitState(promoteOfficerClass(gameState, oid).nextState)}
-                onSwearDual={(dualId) => commitState(swearDualBond(gameState, dualId).nextState)}
-                onOpenPrisoner={(oid) => setPrisonerOfficerId(oid)}
-                onReorderDeploy={(oid, dir) => commitState(reorderDeployOfficer(gameState, oid, dir).nextState)}
+                onForgeEquipment={(oid, slot) => {
+                  audioEngine.playSfx('anvil');
+                  commitState(forgeOfficerEquipment(gameState, oid, slot).nextState);
+                }}
+                onBuyConsumable={(cid) => {
+                  audioEngine.playSfx('coin');
+                  commitState(buyConsumable(gameState, cid, 1).nextState);
+                }}
+                onEquipTreasure={(oid, tid) => {
+                  audioEngine.playSfx('charm');
+                  commitState(equipTreasure(gameState, oid, tid));
+                }}
+                onPromoteRank={(oid) => {
+                  audioEngine.playSfx('fanfare');
+                  commitState(promoteOfficerRank(gameState, oid).nextState);
+                }}
+                onPromoteClass={(oid) => {
+                  audioEngine.playSfx('fanfare');
+                  commitState(promoteOfficerClass(gameState, oid).nextState);
+                }}
+                onSwearDual={(dualId) => {
+                  audioEngine.playSfx('fanfare');
+                  commitState(swearDualBond(gameState, dualId).nextState);
+                }}
+                onOpenPrisoner={(oid) => {
+                  audioEngine.playSfx('tab');
+                  setPrisonerOfficerId(oid);
+                }}
+                onReorderDeploy={(oid, dir) => {
+                  audioEngine.playSfx('click');
+                  commitState(reorderDeployOfficer(gameState, oid, dir).nextState);
+                }}
                 onAutoDeploy={() => {
+                  audioEngine.playSfx('drum');
                   const maxSlots = getStageByChapter(gameState.chapter).maxDeploySlots ?? 7;
                   commitState(autoOptimizeDeployRoster(gameState, maxSlots).nextState);
                 }}
-                onSelectDoctrine={(doctrineId) => commitState(setWarDoctrine(gameState, doctrineId).nextState)}
-                onAssignGarrison={(gid, oid) => commitState(assignGarrisonCommander(gameState, gid, oid).nextState)}
-                onAutoAssignGarrison={() => commitState(autoAssignGarrisons(gameState).nextState)}
+                onSelectDoctrine={(doctrineId) => {
+                  audioEngine.playSfx('tab');
+                  commitState(setWarDoctrine(gameState, doctrineId).nextState);
+                }}
+                onAssignGarrison={(gid, oid) => {
+                  audioEngine.playSfx('click');
+                  commitState(assignGarrisonCommander(gameState, gid, oid).nextState);
+                }}
+                onAutoAssignGarrison={() => {
+                  audioEngine.playSfx('fanfare');
+                  commitState(autoAssignGarrisons(gameState).nextState);
+                }}
               />
             )}
 
@@ -716,6 +822,7 @@ export const App: React.FC = () => {
             battleCheckpoint={savedCheckpoint}
             onResumeCheckpoint={handleResumeCheckpoint}
             onLoad={(loaded) => {
+              audioEngine.playSfx('fanfare');
               setActiveCheckpointToLoad(null);
               setGameState(loaded);
               setActiveStageChapter(loaded.chapter);
@@ -754,6 +861,7 @@ export const App: React.FC = () => {
             purpose="diplomacy"
             equippedTreasures={gameState.equippedTreasures}
             officerProgress={gameState.officerProgress}
+            cutsceneScope={userSettings.cutsceneScope}
             onFinish={handleDiplomacyFinish}
           />
         )}
@@ -765,13 +873,16 @@ export const App: React.FC = () => {
             strategistId={bestDebaterId}
             onStartDebate={() => setPrisonerDebateId(activeCaptive.officerId)}
             onGoldGift={() => {
+              audioEngine.playSfx('coin');
               const out = resolvePrisonerAction(gameState, activeCaptive.officerId, 'gold_gift');
               if (!out.nextState.captives.some((c) => c.officerId === activeCaptive.officerId)) {
+                audioEngine.playSfx('fanfare');
                 setPrisonerOfficerId(null);
               }
               commitState(out.nextState);
             }}
             onRelease={() => {
+              audioEngine.playSfx('heal');
               const out = resolvePrisonerAction(gameState, activeCaptive.officerId, 'release');
               setPrisonerOfficerId(null);
               commitState(out.nextState);
@@ -787,6 +898,7 @@ export const App: React.FC = () => {
             purpose="prisoner"
             equippedTreasures={gameState.equippedTreasures}
             officerProgress={gameState.officerProgress}
+            cutsceneScope={userSettings.cutsceneScope}
             onFinish={handlePrisonerDebateFinish}
           />
         )}

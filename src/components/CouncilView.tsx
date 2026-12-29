@@ -22,6 +22,7 @@ import {
   getPromotedClassTitle,
   WAR_DOCTRINE_MAP,
 } from '../data/progression';
+import { audioEngine } from '../engine/audioEngine';
 import {
   computeDomesticBonuses,
   computeGarrisonEffects,
@@ -570,7 +571,10 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
                   id={`camp-tab-${t.id}`}
                   type="button"
                   className={`camp-tab-btn ${activeTab === t.id ? 'active' : ''}`}
-                  onClick={() => setActiveTab(t.id)}
+                  onClick={() => {
+                    audioEngine.playSfx('tab');
+                    setActiveTab(t.id);
+                  }}
                 >
                   {t.icon}
                   <span>{t.label}</span>

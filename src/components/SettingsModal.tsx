@@ -1,7 +1,9 @@
 import React from 'react';
-import { Keyboard, RotateCcw, Settings, Smartphone, Type, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { Film, Keyboard, Play, RotateCcw, Settings, Smartphone, Sparkles, Type, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { audioEngine } from '../engine/audioEngine';
 import {
   isVibrationSupported,
+  type CutsceneScopeId,
   type FontScaleId,
   type UserSettingsState,
 } from '../engine/settingsEngine';
@@ -95,6 +97,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
               <strong>{settings.muted ? '0%' : `${settings.sfxVolume}%`}</strong>
             </label>
+
+            <div className="settings-preview-row">
+              <button
+                id="btn-test-bgm"
+                type="button"
+                className="btn-koei btn-koei-sm btn-koei-jade"
+                disabled={settings.muted}
+                onClick={() => audioEngine.previewBgm('title')}
+              >
+                <Play size={12} /> 배경음 시험 재생
+              </button>
+              <button
+                id="btn-test-sfx"
+                type="button"
+                className="btn-koei btn-koei-sm btn-koei-primary"
+                disabled={settings.muted}
+                onClick={() => audioEngine.playCutinSfx(true, 'plum')}
+              >
+                <Sparkles size={12} /> 여걸 컷인·효과음 시험
+              </button>
+            </div>
           </section>
 
           {/* 글자 크기 · 접근성 */}
@@ -111,6 +134,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   className={`btn-koei btn-koei-sm ${settings.fontScale === opt.id ? 'btn-koei-primary' : ''}`}
                   onClick={() => patch({ fontScale: opt.id })}
+                >
+                  <span>{opt.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {/* 컷신 연출 범위 */}
+          <section className="settings-card">
+            <div className="settings-card-head">
+              <strong><Film size={14} /> 특수 행동 영상 · 여걸 컷신 범위</strong>
+              <span style={{ fontSize: '0.7rem', color: '#cbb896' }}>즉시 반영</span>
+            </div>
+            <div className="settings-font-grid">
+              {([
+                { id: 'all', label: '모든 특수행동' },
+                { id: 'ultimate_only', label: '오의·필살기만' },
+                { id: 'minimal', label: '간략 (오의만)' },
+              ] as Array<{ id: CutsceneScopeId; label: string }>).map((opt) => (
+                <button
+                  key={opt.id}
+                  id={`btn-cutscene-${opt.id}`}
+                  type="button"
+                  className={`btn-koei btn-koei-sm ${settings.cutsceneScope === opt.id ? 'btn-koei-primary' : ''}`}
+                  onClick={() => patch({ cutsceneScope: opt.id })}
                 >
                   <span>{opt.label}</span>
                 </button>
