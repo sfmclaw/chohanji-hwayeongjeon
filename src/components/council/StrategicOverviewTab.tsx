@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import {
   Award,
+  ChevronDown,
+  ChevronUp,
   Coins,
   Flag,
   Handshake,
@@ -10,6 +12,7 @@ import {
   Swords,
   Users,
   Wheat,
+  Zap,
 } from 'lucide-react';
 import { CAMPAIGN_STAGES, getStageByChapter } from '../../data/campaigns';
 import { OFFICER_MAP } from '../../data/officers';
@@ -29,10 +32,18 @@ interface StrategicOverviewTabProps {
   deployedTroopsTotal: number;
   estTurnFood: number;
   onRunDomestic: (cmd: DomesticCommandId, officerId: string) => void;
+  onAutoDomestic: () => void;
   onSelectDoctrine: (doctrineId: WarDoctrineId) => void;
   onOpenDiplomacy: () => void;
   onStartBattle: (chapterOverride?: number) => void;
 }
+
+const DOCTRINE_BADGE: Record<WarDoctrineId, string> = {
+  vanguard_rush: '★입문추천',
+  supply_guard: '군량절약',
+  hearts_and_minds: '사기·회유',
+  spoils_hunt: '성장·파밍',
+};
 
 const MINISTRY_META: Array<{
   id: DomesticCommandId;
@@ -81,12 +92,14 @@ export const StrategicOverviewTab: React.FC<StrategicOverviewTabProps> = ({
   deployedTroopsTotal,
   estTurnFood,
   onRunDomestic,
+  onAutoDomestic,
   onSelectDoctrine,
   onOpenDiplomacy,
   onStartBattle,
 }) => {
   const [inspectedChapter, setInspectedChapter] = useState<number>(state.chapter);
   const [customMinisters, setCustomMinisters] = useState<Partial<Record<DomesticCommandId, string>>>({});
+  const [mapExpanded, setMapExpanded] = useState(true);
 
   const inspectedStage = getStageByChapter(inspectedChapter);
   const currentStage = getStageByChapter(state.chapter);
@@ -128,249 +141,22 @@ export const StrategicOverviewTab: React.FC<StrategicOverviewTabProps> = ({
 
   return (
     <div className="camp-section-body">
-      {/* 1. 실사 채색 초한 천하형세도 (클릭 시 6대 전역 첩보 열람) */}
-      <div className="chohan-painted-map-wrap">
-        <img
-          src="./assets/domestic/chohan_continent_map.webp"
-          alt="초한지 천하형세도"
-          className="chohan-painted-map-img"
-        />
-        <div className="chohan-map-overlay-tint" />
-        <svg viewBox="0 0 100 60" className="chohan-map-svg-layer" role="img" aria-label="초한지 6대 전역 전략 지도">
-          <defs>
-            <radialGradient id="chuGlow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="rgba(217,74,56,0.45)" />
-              <stop offset="100%" stopColor="rgba(217,74,56,0)" />
-            </radialGradient>
-            <radialGradient id="hanGlow" cx="50%" cy="50%" r="50%">
-              <stop offset="0%" stopColor="rgba(76,178,204,0.45)" />
-              <stop offset="100%" stopColor="rgba(76,178,204,0)" />
-            </radialGradient>
-            <filter id="goldShadow" x="-40%" y="-40%" width="180%" height="180%">
-              <feDropShadow dx="0" dy="0.5" stdDeviation="0.5" floodColor="#000" floodOpacity="0.95" />
-            </filter>
-          </defs>
-
-          {/* 양 진영 세력권 광채 */}
-          <ellipse cx="26" cy="27" rx="18" ry="15" fill={state.faction === 'han' ? 'url(#hanGlow)' : 'url(#chuGlow)'} />
-          <ellipse cx="70" cy="30" rx="22" ry="16" fill={state.faction === 'han' ? 'url(#chuGlow)' : 'url(#hanGlow)'} />
-
-          {/* 진군로 */}
-          {CAMPAIGN_STAGES.slice(0, -1).map((s, i) => {
-            const next = CAMPAIGN_STAGES[i + 1];
-            const cleared = state.clearedChapters.some((c) => c.chapter === s.chapter);
-            return (
-              <line
-                key={s.chapter}
-                x1={s.mapX}
-                y1={s.mapY * 0.6}
-                x2={next.mapX}
-                y2={next.mapY * 0.6}
-                stroke={cleared ? '#88dfef' : 'rgba(245,216,142,0.75)'}
-                strokeWidth={cleared ? '0.9' : '0.65'}
-                strokeDasharray={cleared ? undefined : '1.8 1.2'}
-              />
-            );
-          })}
-
-          {/* 6대 전역 성채 노드 */}
-          {CAMPAIGN_STAGES.map((s) => {
-            const clearRec = state.clearedChapters.find((c) => c.chapter === s.chapter);
-            const isCurrent = s.chapter === state.chapter;
-            const isInspected = s.chapter === inspectedChapter;
-            const cy = s.mapY * 0.6;
-            const nodeColor = isCurrent ? '#d94a38' : clearRec ? '#3f9bb3' : '#8a6b31';
-            return (
-              <g
-                key={s.chapter}
-                className="map-node-group"
-                onClick={() => setInspectedChapter(s.chapter)}
-                style={{ cursor: 'pointer' }}
-              >
-                {isCurrent && (
-                  <circle cx={s.mapX} cy={cy} r="5.2" fill="none" stroke="#ffdf80" strokeWidth="0.6" opacity="0.9">
-                    <animate attributeName="r" values="3.6;6.2;3.6" dur="2.1s" repeatCount="indefinite" />
-                    <animate attributeName="opacity" values="0.95;0.15;0.95" dur="2.1s" repeatCount="indefinite" />
-                  </circle>
-                )}
-                {isInspected && (
-                  <circle cx={s.mapX} cy={cy} r="4.3" fill="none" stroke="#fff3d1" strokeWidth="0.55" strokeDasharray="1.1 0.8" />
-                )}
-                <circle
-                  cx={s.mapX}
-                  cy={cy}
-                  r={isCurrent ? 2.9 : 2.3}
-                  fill={nodeColor}
-                  stroke="#fff3d1"
-                  strokeWidth={isCurrent || isInspected ? 0.8 : 0.45}
-                  filter="url(#goldShadow)"
-                />
-                <text
-                  x={s.mapX}
-                  y={cy + 0.9}
-                  textAnchor="middle"
-                  fill="#fff7e2"
-                  fontSize="2.3"
-                  fontWeight="800"
-                  fontFamily="'Noto Serif KR', serif"
-                >
-                  {s.chapter}
-                </text>
-                <rect
-                  x={s.mapX - 9.5}
-                  y={cy - 8.2}
-                  width="19"
-                  height="4.6"
-                  rx="1"
-                  fill={isCurrent ? 'rgba(138,32,24,0.88)' : isInspected ? 'rgba(30,68,84,0.9)' : 'rgba(18,13,9,0.8)'}
-                  stroke={isCurrent ? '#ffd978' : 'rgba(201,160,80,0.65)'}
-                  strokeWidth="0.3"
-                />
-                <text
-                  x={s.mapX}
-                  y={cy - 5.1}
-                  textAnchor="middle"
-                  fill="#fff3d1"
-                  fontSize="2.6"
-                  fontFamily="'Noto Serif KR', serif"
-                  fontWeight="700"
-                >
-                  {s.locationName}
-                </text>
-                {clearRec && (
-                  <g>
-                    <circle cx={s.mapX + 3.2} cy={cy - 2.3} r="1.9" fill="#c9a050" stroke="#fff6de" strokeWidth="0.25" />
-                    <text x={s.mapX + 3.2} y={cy - 1.5} textAnchor="middle" fill="#1b120b" fontSize="2.1" fontWeight="900">
-                      {clearRec.grade}
-                    </text>
-                  </g>
-                )}
-              </g>
-            );
-          })}
-        </svg>
-        <div className="map-caption-bar">
-          <span>
-            <Flag size={12} /> 전역 성채를 클릭하면 적군 첩보·특훈 보상을 미리 열람합니다.
-          </span>
-          <span className="map-caption-legend">
-            <i className="leg-dot current" /> 현재 전역
-            <i className="leg-dot cleared" /> 평정 완료
-            <i className="leg-dot locked" /> 예정 전선
-          </span>
-        </div>
-      </div>
-
-      {/* 2. 전역 작전 첩보 & S등급 특훈 브리핑 카드 */}
-      <div className="theater-dossier-card">
-        <div className="dossier-top">
-          <div>
-            <div className="dossier-kicker">
-              작전 첩보 · 제{inspectedStage.chapter}장 ({inspectedStage.locationName})
-              {inspectedStage.chapter === state.chapter && <span className="dossier-now-pill">출진 목표</span>}
-            </div>
-            <h4>{inspectedStage.title}</h4>
-            <p className="dossier-sub">{inspectedStage.subtitle}</p>
-          </div>
-          {inspectedStage.chapter === state.chapter && (
-            <button
-              type="button"
-              className="btn-koei btn-koei-sm btn-koei-primary"
-              onClick={() => onStartBattle(state.chapter)}
-            >
-              <Swords size={13} /> 출진 개시
-            </button>
-          )}
-        </div>
-
-        {/* 병력 대비 게이지 */}
-        <div className="dossier-power-compare">
-          <div className="dossier-power-labels">
-            <span style={{ color: '#8ad9ec' }}>아군 출진 {deployedTroopsTotal.toLocaleString()}명</span>
-            <span style={{ color: '#ebd08c' }}>
-              군량 유지 약 {sustainTurns}턴 ({estTurnFood}/턴)
-            </span>
-            <span style={{ color: '#ff9d8c' }}>적 예상 {estimatedEnemyTotal.toLocaleString()}명 ({enemySpawns.length}기)</span>
-          </div>
-          <div className="dossier-power-bar">
-            <div className="ally-side" style={{ width: `${powerRatioPct}%` }} />
-            <div className="enemy-side" style={{ width: `${100 - powerRatioPct}%` }} />
-          </div>
-        </div>
-
-        {/* 주요 적장 & 특훈/전장 메타 */}
-        <div className="dossier-details-grid">
-          <div className="dossier-enemies-box">
-            <div className="dossier-mini-title">적 주요 지휘관 ({bossOfficer ? `총대장: ${bossOfficer.name}` : '미상'})</div>
-            <div className="dossier-enemy-chips">
-              {enemySpawns.slice(0, 6).map((sp) => {
-                const off = OFFICER_MAP[sp.officerId];
-                if (!off) return null;
-                return (
-                  <div key={`${sp.officerId}_${sp.x}`} className={`dossier-enemy-chip ${sp.boss ? 'is-boss' : ''}`}>
-                    <OfficerPortraitImg src={off.bustUrl} alt={off.name} />
-                    <span>{sp.boss ? '將 ' : ''}{off.name}</span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="dossier-feat-box">
-            <div className="dossier-mini-title">
-              <Award size={12} /> 전술 특훈 · S등급 보상
-            </div>
-            <strong style={{ color: '#fff3d1', fontSize: '0.82rem' }}>{inspectedStage.feat.title}</strong>
-            <div style={{ fontSize: '0.73rem', color: '#cfc0a5', marginTop: 2 }}>
-              {inspectedStage.feat.description}
-            </div>
-            <div className="dossier-reward-tags">
-              <span><Coins size={11} /> +{inspectedStage.feat.rewardGold}냥</span>
-              {featTreasure && <span><Sparkles size={11} /> {featTreasure.name}</span>}
-              <span><Package size={11} /> 보물상자 {inspectedStage.chests?.length ?? 0}개</span>
-              <span>증원 {inspectedStage.reinforcements?.[0]?.turn ?? '-'}턴</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. 출진 군략(軍略) 4택 죽간 */}
-      <div className="camp-subsection">
+      {/* STEP 1. 어전 4부 내정 집행청 (가장 먼저 눌러야 할 핵심 행동 최상단 배치!) */}
+      <div id="ministry-section" className="camp-subsection">
         <div className="camp-subsection-head">
-          <h4>출진 군략(軍略) 방침 채택</h4>
-          <span>선택한 군략은 다음 전장·연무장에 즉시 실전 적용됩니다.</span>
+          <h4>STEP 1 · 어전 4부 내정 집행 (남은 AP {state.domestic.actionPoints}/{state.domestic.maxActionPoints})</h4>
+          <button
+            id="btn-auto-domestic"
+            type="button"
+            className="btn-koei btn-koei-sm btn-koei-jade"
+            disabled={state.domestic.actionPoints <= 0}
+            onClick={onAutoDomestic}
+          >
+            <Zap size={13} /> 남은 AP 자동 위임 ({state.domestic.actionPoints}장)
+          </button>
         </div>
-        <div className="doctrine-grid">
-          {WAR_DOCTRINES.map((doc) => {
-            const active = activeDoctrine === doc.id;
-            return (
-              <button
-                key={doc.id}
-                id={`btn-doctrine-${doc.id}`}
-                type="button"
-                className={`doctrine-slip accent-${doc.accent} ${active ? 'active' : ''}`}
-                onClick={() => onSelectDoctrine(doc.id)}
-              >
-                <div className="doctrine-slip-top">
-                  <span className="doctrine-hanja">{doc.hanja}</span>
-                  {active && <span className="seal-stamp doctrine-seal">채택</span>}
-                </div>
-                <strong>{doc.name}</strong>
-                <span className="doctrine-effect">{doc.shortEffect}</span>
-                <small>{doc.description}</small>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 4. 4부 내정 집행청 (최적 담당관 자동 추천 + 개별 지정 + 실시간 예상치) */}
-      <div className="camp-subsection">
-        <div className="camp-subsection-head">
-          <h4>어전 4부 내정 집행 (남은 명령서 AP {state.domestic.actionPoints}/{state.domestic.maxActionPoints})</h4>
-          <span>
-            세수 +{bonuses.chapterTaxGold}냥 · 상점 {bonuses.shopDiscountPct}% 할인 · 수확 +{bonuses.chapterHarvestFood}석 · 군량 절감 -{bonuses.marchingFoodSavePct}%
-          </span>
+        <div className="ministry-summary-strip">
+          세수 +{bonuses.chapterTaxGold}냥 · 상점 {bonuses.shopDiscountPct}% 할인 · 수확 +{bonuses.chapterHarvestFood}석 · 군량 절감 -{bonuses.marchingFoodSavePct}% · 민심 사기 +{bonuses.moraleBonus}
         </div>
 
         <div className="ministry-grid">
@@ -483,6 +269,258 @@ export const StrategicOverviewTab: React.FC<StrategicOverviewTabProps> = ({
           </div>
           <span className="diplo-cta-pill">{diploAlreadyDone ? '완료' : '사신 파견'}</span>
         </button>
+      </div>
+
+      {/* STEP 2. 출진 군략(軍略) 4택 죽간 */}
+      <div id="doctrine-section" className="camp-subsection">
+        <div className="camp-subsection-head">
+          <h4>STEP 2 · 출진 군략(軍略) 방침 채택</h4>
+          <span>선택한 군략은 다음 전장·연무장에 즉시 적용됩니다.</span>
+        </div>
+        <div className="doctrine-grid">
+          {WAR_DOCTRINES.map((doc) => {
+            const active = activeDoctrine === doc.id;
+            return (
+              <button
+                key={doc.id}
+                id={`btn-doctrine-${doc.id}`}
+                type="button"
+                className={`doctrine-slip accent-${doc.accent} ${active ? 'active' : ''}`}
+                onClick={() => onSelectDoctrine(doc.id)}
+              >
+                <div className="doctrine-slip-top">
+                  <span className="doctrine-rec-tag">{DOCTRINE_BADGE[doc.id]}</span>
+                  {active && <span className="seal-stamp doctrine-seal">채택</span>}
+                </div>
+                <strong>{doc.name}</strong>
+                <span className="doctrine-effect">{doc.shortEffect}</span>
+                <small>{doc.description}</small>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* STEP 3. 실사 채색 초한 천하형세도 & 전역 작전 첩보 (접기/펼치기 지원) */}
+      <div id="strategic-map-section" className="camp-subsection">
+        <div className="camp-subsection-head">
+          <h4>STEP 3 · 초한 천하형세도 & 제{inspectedStage.chapter}장 작전 첩보</h4>
+          <button
+            id="btn-toggle-map"
+            type="button"
+            className="filter-chip"
+            onClick={() => setMapExpanded((v) => !v)}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+              {mapExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              {mapExpanded ? '지도 접기' : '지도 펼치기'}
+            </span>
+          </button>
+        </div>
+
+        {mapExpanded && (
+          <div className="chohan-painted-map-wrap">
+            <img
+              src="./assets/domestic/chohan_continent_map.webp"
+              alt="초한지 천하형세도"
+              className="chohan-painted-map-img"
+            />
+            <div className="chohan-map-overlay-tint" />
+            <svg viewBox="0 0 100 60" className="chohan-map-svg-layer" role="img" aria-label="초한지 6대 전역 전략 지도">
+              <defs>
+                <radialGradient id="chuGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="rgba(217,74,56,0.45)" />
+                  <stop offset="100%" stopColor="rgba(217,74,56,0)" />
+                </radialGradient>
+                <radialGradient id="hanGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stopColor="rgba(76,178,204,0.45)" />
+                  <stop offset="100%" stopColor="rgba(76,178,204,0)" />
+                </radialGradient>
+                <filter id="goldShadow" x="-40%" y="-40%" width="180%" height="180%">
+                  <feDropShadow dx="0" dy="0.5" stdDeviation="0.5" floodColor="#000" floodOpacity="0.95" />
+                </filter>
+              </defs>
+
+              <ellipse cx="26" cy="27" rx="18" ry="15" fill={state.faction === 'han' ? 'url(#hanGlow)' : 'url(#chuGlow)'} />
+              <ellipse cx="70" cy="30" rx="22" ry="16" fill={state.faction === 'han' ? 'url(#chuGlow)' : 'url(#hanGlow)'} />
+
+              {CAMPAIGN_STAGES.slice(0, -1).map((s, i) => {
+                const next = CAMPAIGN_STAGES[i + 1];
+                const cleared = state.clearedChapters.some((c) => c.chapter === s.chapter);
+                return (
+                  <line
+                    key={s.chapter}
+                    x1={s.mapX}
+                    y1={s.mapY * 0.6}
+                    x2={next.mapX}
+                    y2={next.mapY * 0.6}
+                    stroke={cleared ? '#88dfef' : 'rgba(245,216,142,0.75)'}
+                    strokeWidth={cleared ? '0.9' : '0.65'}
+                    strokeDasharray={cleared ? undefined : '1.8 1.2'}
+                  />
+                );
+              })}
+
+              {CAMPAIGN_STAGES.map((s) => {
+                const clearRec = state.clearedChapters.find((c) => c.chapter === s.chapter);
+                const isCurrent = s.chapter === state.chapter;
+                const isInspected = s.chapter === inspectedChapter;
+                const cy = s.mapY * 0.6;
+                const nodeColor = isCurrent ? '#d94a38' : clearRec ? '#3f9bb3' : '#8a6b31';
+                return (
+                  <g
+                    key={s.chapter}
+                    className="map-node-group"
+                    onClick={() => setInspectedChapter(s.chapter)}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    {isCurrent && (
+                      <circle cx={s.mapX} cy={cy} r="5.2" fill="none" stroke="#ffdf80" strokeWidth="0.6" opacity="0.9">
+                        <animate attributeName="r" values="3.6;6.2;3.6" dur="2.1s" repeatCount="indefinite" />
+                        <animate attributeName="opacity" values="0.95;0.15;0.95" dur="2.1s" repeatCount="indefinite" />
+                      </circle>
+                    )}
+                    {isInspected && (
+                      <circle cx={s.mapX} cy={cy} r="4.3" fill="none" stroke="#fff3d1" strokeWidth="0.55" strokeDasharray="1.1 0.8" />
+                    )}
+                    <circle
+                      cx={s.mapX}
+                      cy={cy}
+                      r={isCurrent ? 2.9 : 2.3}
+                      fill={nodeColor}
+                      stroke="#fff3d1"
+                      strokeWidth={isCurrent || isInspected ? 0.8 : 0.45}
+                      filter="url(#goldShadow)"
+                    />
+                    <text
+                      x={s.mapX}
+                      y={cy + 0.9}
+                      textAnchor="middle"
+                      fill="#fff7e2"
+                      fontSize="2.3"
+                      fontWeight="800"
+                      fontFamily="'Noto Serif KR', serif"
+                    >
+                      {s.chapter}
+                    </text>
+                    <rect
+                      x={s.mapX - 9.5}
+                      y={cy - 8.2}
+                      width="19"
+                      height="4.6"
+                      rx="1"
+                      fill={isCurrent ? 'rgba(138,32,24,0.88)' : isInspected ? 'rgba(30,68,84,0.9)' : 'rgba(18,13,9,0.8)'}
+                      stroke={isCurrent ? '#ffd978' : 'rgba(201,160,80,0.65)'}
+                      strokeWidth="0.3"
+                    />
+                    <text
+                      x={s.mapX}
+                      y={cy - 5.1}
+                      textAnchor="middle"
+                      fill="#fff3d1"
+                      fontSize="2.6"
+                      fontFamily="'Noto Serif KR', serif"
+                      fontWeight="700"
+                    >
+                      {s.locationName}
+                    </text>
+                    {clearRec && (
+                      <g>
+                        <circle cx={s.mapX + 3.2} cy={cy - 2.3} r="1.9" fill="#c9a050" stroke="#fff6de" strokeWidth="0.25" />
+                        <text x={s.mapX + 3.2} y={cy - 1.5} textAnchor="middle" fill="#1b120b" fontSize="2.1" fontWeight="900">
+                          {clearRec.grade}
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+            <div className="map-caption-bar">
+              <span>
+                <Flag size={12} /> 성채 노드를 클릭해 적군 첩보·특훈 보상을 미리 열람하세요.
+              </span>
+              <span className="map-caption-legend">
+                <i className="leg-dot current" /> 현재 전역
+                <i className="leg-dot cleared" /> 평정 완료
+                <i className="leg-dot locked" /> 예정 전선
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* 전역 작전 첩보 & S등급 특훈 브리핑 카드 */}
+        <div className="theater-dossier-card" style={{ marginTop: mapExpanded ? 8 : 0 }}>
+          <div className="dossier-top">
+            <div>
+              <div className="dossier-kicker">
+                작전 첩보 · 제{inspectedStage.chapter}장 ({inspectedStage.locationName})
+                {inspectedStage.chapter === state.chapter && <span className="dossier-now-pill">출진 목표</span>}
+              </div>
+              <h4>{inspectedStage.title}</h4>
+              <p className="dossier-sub">{inspectedStage.subtitle}</p>
+            </div>
+            {inspectedStage.chapter === state.chapter && (
+              <button
+                type="button"
+                className="btn-koei btn-koei-sm btn-koei-primary"
+                onClick={() => onStartBattle(state.chapter)}
+              >
+                <Swords size={13} /> 출진 개시
+              </button>
+            )}
+          </div>
+
+          <div className="dossier-power-compare">
+            <div className="dossier-power-labels">
+              <span style={{ color: '#8ad9ec' }}>아군 출진 {deployedTroopsTotal.toLocaleString()}명</span>
+              <span style={{ color: '#ebd08c' }}>
+                군량 유지 약 {sustainTurns}턴 ({estTurnFood}/턴)
+              </span>
+              <span style={{ color: '#ff9d8c' }}>적 예상 {estimatedEnemyTotal.toLocaleString()}명 ({enemySpawns.length}기)</span>
+            </div>
+            <div className="dossier-power-bar">
+              <div className="ally-side" style={{ width: `${powerRatioPct}%` }} />
+              <div className="enemy-side" style={{ width: `${100 - powerRatioPct}%` }} />
+            </div>
+          </div>
+
+          <div className="dossier-details-grid">
+            <div className="dossier-enemies-box">
+              <div className="dossier-mini-title">적 주요 지휘관 ({bossOfficer ? `총대장: ${bossOfficer.name}` : '미상'})</div>
+              <div className="dossier-enemy-chips">
+                {enemySpawns.slice(0, 6).map((sp) => {
+                  const off = OFFICER_MAP[sp.officerId];
+                  if (!off) return null;
+                  return (
+                    <div key={`${sp.officerId}_${sp.x}`} className={`dossier-enemy-chip ${sp.boss ? 'is-boss' : ''}`}>
+                      <OfficerPortraitImg src={off.bustUrl} alt={off.name} />
+                      <span>{sp.boss ? '將 ' : ''}{off.name}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="dossier-feat-box">
+              <div className="dossier-mini-title">
+                <Award size={12} /> 전술 특훈 · S등급 보상
+              </div>
+              <strong style={{ color: '#fff3d1', fontSize: '0.82rem', display: 'block', marginBottom: 2 }}>
+                {inspectedStage.feat.title}
+              </strong>
+              <div style={{ fontSize: '0.73rem', color: '#cfc0a5' }}>
+                {inspectedStage.feat.description}
+              </div>
+              <div className="dossier-reward-tags">
+                <span><Coins size={11} /> +{inspectedStage.feat.rewardGold}냥</span>
+                {featTreasure && <span><Sparkles size={11} /> {featTreasure.name}</span>}
+                <span><Package size={11} /> 보물상자 {inspectedStage.chests?.length ?? 0}개</span>
+                <span>증원 {inspectedStage.reinforcements?.[0]?.turn ?? '-'}턴</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

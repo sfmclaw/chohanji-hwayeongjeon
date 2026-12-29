@@ -2715,7 +2715,7 @@ button, input, select, .tactical-cell, .mini-officer-row, .debate-card {
   border: 1px solid rgba(201, 160, 80, 0.22);
 }
 .dossier-mini-title {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 4px;
   font-size: 0.7rem;
@@ -3654,3 +3654,528 @@ button, input, select, .tactical-cell, .mini-officer-row, .debate-card {
     display: none;
   }
 }
+
+/* =========================================================================
+   v2.3.0 초보자 친절 UX · 3단계 스텝퍼 · 스포트라이트 튜토리얼 · 초한 병법서
+   ========================================================================= */
+
+/* 클릭 가능한 상단 국력 지표 카드 */
+.metric-box-btn {
+  appearance: none;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  width: 100%;
+  transition: border-color 0.16s ease, transform 0.14s ease, background 0.16s ease;
+}
+.metric-box-btn:hover,
+.metric-box-btn:focus-visible {
+  border-color: rgba(235, 208, 140, 0.72);
+  background: linear-gradient(180deg, rgba(46, 30, 18, 0.92), rgba(24, 15, 10, 0.95));
+  outline: none;
+}
+
+/* 출격 전 3단계 준비 체크리스트 스텝퍼 */
+.council-prep-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+.prep-step-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(201, 160, 80, 0.35);
+  background: linear-gradient(180deg, rgba(32, 21, 14, 0.92), rgba(18, 12, 8, 0.95));
+  color: #f4e6c7;
+  transition: border-color 0.16s ease, transform 0.14s ease;
+}
+.prep-step-solo {
+  appearance: none;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  width: 100%;
+}
+.prep-step-main {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+}
+.prep-step-btn.is-done {
+  border-color: rgba(108, 212, 155, 0.48);
+  background: linear-gradient(180deg, rgba(20, 42, 32, 0.88), rgba(12, 24, 18, 0.94));
+}
+.prep-step-btn.is-todo {
+  border-color: rgba(235, 195, 100, 0.58);
+}
+.prep-step-btn.is-launch {
+  border-color: rgba(226, 98, 72, 0.72);
+  background: linear-gradient(180deg, rgba(92, 28, 22, 0.92), rgba(48, 14, 12, 0.95));
+}
+.prep-step-btn:hover {
+  transform: translateY(-1px);
+  border-color: #ebd08c;
+}
+.prep-step-idx {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  font-family: var(--font-serif);
+  font-weight: 800;
+  font-size: 0.78rem;
+  background: rgba(201, 160, 80, 0.2);
+  color: #ffe49c;
+  border: 1px solid rgba(201, 160, 80, 0.5);
+}
+.prep-step-btn.is-done .prep-step-idx {
+  background: rgba(67, 168, 114, 0.25);
+  border-color: rgba(108, 212, 155, 0.7);
+  color: #8cf0b6;
+}
+.prep-step-btn.is-launch .prep-step-idx {
+  background: rgba(200, 62, 46, 0.35);
+  border-color: rgba(255, 158, 130, 0.7);
+  color: #ffe6dc;
+}
+.prep-step-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.prep-step-copy strong {
+  font-family: var(--font-serif);
+  font-size: 0.8rem;
+  color: #fff3d1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prep-step-copy small {
+  font-size: 0.68rem;
+  color: #cbb896;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.prep-step-quick-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(108, 212, 155, 0.65);
+  background: linear-gradient(180deg, #1d5742, #12382a);
+  color: #d6ffea;
+  font-size: 0.66rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.prep-step-quick-btn:hover {
+  background: linear-gradient(180deg, #277358, #164736);
+}
+
+/* 4부 내정 요약 띠 · 군략 추천 배지 · 입문 안내 배너 */
+.ministry-summary-strip {
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 4px;
+  background: rgba(20, 14, 10, 0.78);
+  border: 1px solid rgba(201, 160, 80, 0.25);
+  font-size: 0.74rem;
+  color: #dfd0b2;
+  line-height: 1.45;
+}
+.doctrine-rec-tag {
+  font-size: 0.64rem;
+  font-weight: 800;
+  color: #ffe39a;
+  background: rgba(168, 92, 24, 0.45);
+  border: 1px solid rgba(235, 195, 100, 0.48);
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+.promo-beginner-hint {
+  padding: 8px 11px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, rgba(24, 52, 42, 0.85), rgba(20, 26, 22, 0.85));
+  border: 1px solid rgba(108, 212, 155, 0.42);
+  color: #d8f8e7;
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+/* 데스크톱 중복 빠른 무장 스트립 숨김 */
+@media (min-width: 1121px) {
+  .hide-on-desktop-redundant {
+    display: none;
+  }
+}
+
+/* 전장 실시간 1줄 전술 코치 바 */
+.battle-context-hint {
+  margin: 0 0 6px;
+  padding: 5px 10px;
+  border-radius: 4px;
+  background: linear-gradient(90deg, rgba(22, 42, 34, 0.92), rgba(26, 20, 14, 0.9));
+  border: 1px solid rgba(201, 160, 80, 0.38);
+  border-left: 3px solid #e6c36e;
+  color: #f9ecc9;
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+/* 일기토 · 설전 가이드 배너 및 버튼 보조 */
+.versus-guide-banner {
+  padding: 6px 12px;
+  background: rgba(18, 12, 9, 0.92);
+  border-bottom: 1px solid rgba(201, 160, 80, 0.32);
+  color: #e6d5b2;
+  font-size: 0.74rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  line-height: 1.4;
+}
+.duel-cmd-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+.duel-cmd-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 6px;
+}
+.duel-cmd-btn small {
+  font-size: 0.65rem;
+  color: #d6c3a0;
+  font-weight: 500;
+}
+.suit-chip {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-weight: 800;
+  font-size: 0.68rem;
+}
+.suit-chip.suit-logic { background: rgba(65, 130, 210, 0.3); color: #a7d4ff; border: 1px solid rgba(110, 175, 250, 0.55); }
+.suit-chip.suit-momentum { background: rgba(215, 72, 62, 0.3); color: #ffb3aa; border: 1px solid rgba(245, 120, 110, 0.55); }
+.suit-chip.suit-benefit { background: rgba(62, 168, 108, 0.3); color: #a4f0c2; border: 1px solid rgba(110, 220, 155, 0.55); }
+.enemy-prev-card-badge {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(138, 36, 28, 0.55);
+  border: 1px solid rgba(255, 150, 132, 0.45);
+  color: #ffe3de;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.debate-card.suit-logic { border-top: 4px solid #3574c4; }
+.debate-card.suit-momentum { border-top: 4px solid #b83a2d; }
+.debate-card.suit-benefit { border-top: 4px solid #2b8f57; }
+.debate-card-kind {
+  font-size: 0.7rem;
+  color: #6b231b;
+  font-weight: 800;
+}
+
+/* 스포트라이트 튜토리얼 오버레이 */
+.tutorial-overlay-root {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  pointer-events: none;
+}
+.tut-dim {
+  position: fixed;
+  background: rgba(6, 4, 3, 0.68);
+  pointer-events: auto;
+}
+.tut-spotlight-ring {
+  position: fixed;
+  border-radius: 8px;
+  border: 2px solid #f0cf78;
+  box-shadow: 0 0 0 3px rgba(240, 207, 120, 0.25), 0 0 24px rgba(240, 207, 120, 0.65);
+  pointer-events: none;
+  animation: tutPulse 1.8s ease-in-out infinite;
+}
+@keyframes tutPulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(240, 207, 120, 0.25), 0 0 18px rgba(240, 207, 120, 0.55); }
+  50% { box-shadow: 0 0 0 5px rgba(240, 207, 120, 0.4), 0 0 30px rgba(240, 207, 120, 0.85); }
+}
+.tut-coach-card {
+  position: fixed;
+  z-index: 960;
+  width: min(470px, calc(100vw - 20px));
+  padding: 14px 16px;
+  pointer-events: auto;
+  background: linear-gradient(180deg, rgba(30, 20, 14, 0.98), rgba(16, 11, 8, 0.98));
+  border-color: rgba(235, 200, 112, 0.82);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.72);
+}
+.tut-coach-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.tut-coach-advisor {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.tut-advisor-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  object-position: top center;
+  border: 2px solid #d9b15f;
+  flex-shrink: 0;
+}
+.tut-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  color: #ebd08c;
+  font-weight: 700;
+}
+.tut-coach-advisor h4 {
+  margin: 2px 0 0;
+  font-family: var(--font-serif);
+  font-size: 1rem;
+  color: #fff4d6;
+}
+.tut-close-btn {
+  appearance: none;
+  border: 1px solid rgba(201, 160, 80, 0.35);
+  background: rgba(20, 14, 10, 0.8);
+  color: #e6d5b2;
+  border-radius: 4px;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.tut-close-btn:hover {
+  border-color: #ebd08c;
+  color: #fff;
+}
+.tut-coach-body {
+  margin: 0 0 8px;
+  font-size: 0.84rem;
+  color: #f3e6cb;
+  line-height: 1.55;
+}
+.tut-coach-tip {
+  padding: 6px 9px;
+  border-radius: 4px;
+  background: rgba(26, 52, 42, 0.72);
+  border: 1px solid rgba(108, 212, 155, 0.36);
+  color: #ccf5df;
+  font-size: 0.74rem;
+  line-height: 1.45;
+  margin-bottom: 10px;
+}
+.tut-progress-dots {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.tut-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(201, 160, 80, 0.25);
+  transition: width 0.16s ease, background 0.16s ease;
+}
+.tut-dot.done {
+  background: rgba(108, 212, 155, 0.72);
+}
+.tut-dot.active {
+  width: 22px;
+  background: #f0cf78;
+}
+.tut-coach-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.tut-step-counter {
+  font-size: 0.76rem;
+  color: #cbb896;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 초한 병법서 5탭 모달 */
+.guide-modal-shell {
+  width: min(880px, 96vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.guide-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 14px 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  flex-shrink: 0;
+}
+.guide-body {
+  padding: 14px;
+  overflow-y: auto;
+  min-width: 0;
+}
+.guide-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.guide-lead {
+  margin: 0;
+  font-size: 0.88rem;
+  line-height: 1.6;
+  color: #f4e7cb;
+}
+.guide-flow-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.guide-step-card {
+  padding: 12px;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(32, 22, 14, 0.9), rgba(18, 12, 8, 0.95));
+  border: 1px solid rgba(201, 160, 80, 0.35);
+}
+.guide-step-num {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: #ebd08c;
+  margin-bottom: 4px;
+}
+.guide-step-card h4 {
+  margin: 0 0 6px;
+  font-family: var(--font-serif);
+  font-size: 0.96rem;
+  color: #fff3d1;
+}
+.guide-step-card p {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.55;
+  color: #d6c5a5;
+}
+.guide-kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.guide-kv-item {
+  padding: 10px 12px;
+  border-radius: 5px;
+  background: rgba(24, 16, 11, 0.88);
+  border: 1px solid rgba(201, 160, 80, 0.28);
+}
+.guide-kv-item strong {
+  display: block;
+  font-family: var(--font-serif);
+  font-size: 0.9rem;
+  color: #ffe39a;
+  margin-bottom: 4px;
+}
+.guide-kv-item p {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #dfd0b4;
+  line-height: 1.55;
+}
+.guide-tip-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 5px;
+  background: rgba(22, 52, 40, 0.8);
+  border: 1px solid rgba(108, 212, 155, 0.4);
+  color: #d4f8e5;
+  font-size: 0.78rem;
+  line-height: 1.48;
+}
+.guide-restart-btns {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 440px;
+  margin: 6px auto 0;
+  width: 100%;
+}
+
+@media (max-width: 640px) {
+  .council-prep-stepper {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .guide-flow-grid {
+    grid-template-columns: 1fr;
+  }
+  .duel-cmd-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .enemy-prev-card-badge {
+    margin-left: 0;
+  }
+  .tut-coach-card {
+    width: auto;
+    padding: 12px;
+  }
+  .tut-coach-body {
+    font-size: 0.78rem;
+  }
+  .battle-context-hint {
+    font-size: 0.7rem;
+    padding: 4px 8px;
+  }
+}
+

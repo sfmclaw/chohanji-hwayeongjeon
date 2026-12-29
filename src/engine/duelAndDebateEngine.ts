@@ -7,6 +7,7 @@ import type {
   DebateSuit,
   DuelCommand,
   DuelState,
+  OfficerProgress,
 } from '../types/game';
 
 // =========================================================================
@@ -17,8 +18,9 @@ export function initDuel(
   allyId: string,
   enemyId: string,
   equippedTreasures: Record<string, string> = {},
+  officerProgress: Record<string, OfficerProgress> = {},
 ): DuelState {
-  const allyStats = getEffectiveStats(allyId, equippedTreasures);
+  const allyStats = getEffectiveStats(allyId, equippedTreasures, officerProgress);
   const enemyStats = getEffectiveStats(enemyId);
   const allyMaxHp = Math.round(90 + allyStats.war * 0.9);
   const enemyMaxHp = Math.round(90 + enemyStats.war * 0.9);
@@ -53,9 +55,10 @@ export function stepDuelRound(
   equippedTreasures: Record<string, string> = {},
   enemyCmdOverride?: DuelCommand,
   rng: () => number = Math.random,
+  officerProgress: Record<string, OfficerProgress> = {},
 ): DuelState {
   if (state.finished) return state;
-  const allyStats = getEffectiveStats(state.allyId, equippedTreasures);
+  const allyStats = getEffectiveStats(state.allyId, equippedTreasures, officerProgress);
   const enemyStats = getEffectiveStats(state.enemyId);
   const allyOff = OFFICER_MAP[state.allyId];
   const enemyOff = OFFICER_MAP[state.enemyId];
@@ -194,8 +197,9 @@ export function initDebate(
   purpose: 'diplomacy' | 'battle' | 'prisoner',
   equippedTreasures: Record<string, string> = {},
   rng: () => number = Math.random,
+  officerProgress: Record<string, OfficerProgress> = {},
 ): DebateState {
-  const allyStats = getEffectiveStats(allyId, equippedTreasures);
+  const allyStats = getEffectiveStats(allyId, equippedTreasures, officerProgress);
   const enemyStats = getEffectiveStats(enemyId);
   const allyMaxMental = Math.round(70 + allyStats.int * 0.65 + allyStats.pol * 0.3);
   const enemyMaxMental = Math.round(70 + enemyStats.int * 0.65 + enemyStats.pol * 0.3);
@@ -230,6 +234,7 @@ export function stepDebateRound(
   cardIndex: number,
   equippedTreasures: Record<string, string> = {},
   rng: () => number = Math.random,
+  officerProgress: Record<string, OfficerProgress> = {},
 ): DebateState {
   if (state.finished) return state;
   const allyCard = state.allyHand[cardIndex];
@@ -245,7 +250,7 @@ export function stepDebateRound(
   };
   enemyCard.label = `${SUIT_LABEL[enemyCard.suit].slice(0, 2)}·${enemyCard.strength === 3 ? '대' : enemyCard.strength === 2 ? '중' : '소'}`;
 
-  const allyStats = getEffectiveStats(state.allyId, equippedTreasures);
+  const allyStats = getEffectiveStats(state.allyId, equippedTreasures, officerProgress);
   const enemyStats = getEffectiveStats(state.enemyId);
   const intelDiff = (allyStats.int - enemyStats.int) * 0.35;
 

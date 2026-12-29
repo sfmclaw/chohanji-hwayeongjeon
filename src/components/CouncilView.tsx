@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Anvil,
   Award,
+  CheckCircle2,
   Coins,
   Heart,
   Map,
@@ -11,6 +12,7 @@ import {
   Swords,
   Users,
   Wheat,
+  Zap,
 } from 'lucide-react';
 import { getStageByChapter } from '../data/campaigns';
 import { OFFICER_MAP } from '../data/officers';
@@ -40,7 +42,9 @@ type RosterSort = 'deploy' | 'war' | 'int' | 'pol';
 
 interface CouncilViewProps {
   state: GameState;
+  activeTutorialTab?: CampTabId;
   onRunDomestic: (cmd: DomesticCommandId, officerId: string) => void;
+  onAutoDomestic: () => void;
   onOpenBond: (officerId: string) => void;
   onOpenDiplomacy: () => void;
   onOpenCodex: (officerId?: string) => void;
@@ -51,6 +55,7 @@ interface CouncilViewProps {
   onBuyEquipment: (itemId: string) => void;
   onBuyAndEquip: (officerId: string, itemId: string) => void;
   onEquipBlacksmith: (officerId: string, itemId: string) => void;
+  onAutoEquipBest: (officerId: string) => void;
   onForgeEquipment: (officerId: string, slot: 'weapon' | 'armor') => void;
   onBuyConsumable: (id: ConsumableId) => void;
   onEquipTreasure: (officerId: string, treasureId: string) => void;
@@ -107,7 +112,9 @@ const FACILITY_META: Record<
 
 export const CouncilView: React.FC<CouncilViewProps> = ({
   state,
+  activeTutorialTab,
   onRunDomestic,
+  onAutoDomestic,
   onOpenBond,
   onOpenDiplomacy,
   onOpenCodex,
@@ -118,6 +125,7 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
   onBuyEquipment,
   onBuyAndEquip,
   onEquipBlacksmith,
+  onAutoEquipBest,
   onForgeEquipment,
   onBuyConsumable,
   onEquipTreasure,
@@ -135,6 +143,13 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
   const [shopSlot, setShopSlot] = useState<EquipmentSlot>('weapon');
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all');
   const [rosterSort, setRosterSort] = useState<RosterSort>('deploy');
+  const [selectedMetricTip, setSelectedMetricTip] = useState<{ title: string; detail: string } | null>(null);
+
+  useEffect(() => {
+    if (activeTutorialTab) {
+      setActiveTab(activeTutorialTab);
+    }
+  }, [activeTutorialTab]);
 
   const stage = getStageByChapter(state.chapter);
   const maxSlots = stage.maxDeploySlots ?? 7;
@@ -170,6 +185,16 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
       return p.troops < computeMaxTroops(oid, p, state.domestic.training);
     }).length;
   }, [state.deployRoster, state.officerProgress, state.domestic.training]);
+
+  const hasEmptyEquipWithStock = useMemo(() => {
+    const stockItems = Object.entries(state.equipmentStock).filter(([, cnt]) => cnt > 0);
+    if (stockItems.length === 0) return false;
+    return state.deployRoster.some((oid) => {
+      const p = state.officerProgress[oid];
+      if (!p) return false;
+      return !p.equipment.weapon || !p.equipment.armor || !p.equipment.mount;
+    });
+  }, [state.deployRoster, state.equipmentStock, state.officerProgress]);
 
   const upgradableCount = useMemo(() => {
     return state.recruitedIds.filter((oid) => canUpgradeOfficer(oid)).length;
@@ -241,18 +266,26 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
     });
   }, [recruitedOfficers, rosterFilter, rosterSort, state.deployRoster, state.officerProgress, state.domestic.training, state.domestic.gold, state.consumables.promotion_seal]);
 
-  // 어전 주청 배너 데이터 (최근 행동 보고 또는 진영 수석 군사 브리핑)
+  // 어전 주청 배너 데이터 (지표 도움말 클릭 > 최근 행동 보고 > 수석 군사 브리핑)
   const advisorFallbackId = state.faction === 'chu' ? 'fanzeng' : 'zhangliang';
-  const advisorBanner = state.lastCouncilReport ?? {
-    speakerId: advisorFallbackId,
-    title: `수석 군사 ${OFFICER_MAP[advisorFallbackId]?.name ?? ''}의 출진 브리핑`,
-    detail:
-      state.domestic.actionPoints > 0
-        ? `제${state.chapter}장 「${stage.locationName}」 출격 전 명령서(AP) ${state.domestic.actionPoints}장이 남아 있습니다. 최적 담당관으로 내정을 집행하고 군략을 고르신 뒤 출진하십시오.`
-        : `내정 집행을 마쳤습니다! 대장간 장비와 출진 진용을 점검하신 뒤 제${state.chapter}장으로 진군하시옵소서.`,
-    isGreatSuccess: false,
-    timestamp: 0,
-  };
+  const advisorBanner = selectedMetricTip
+    ? {
+        speakerId: advisorFallbackId,
+        title: `지표 해설 · ${selectedMetricTip.title}`,
+        detail: selectedMetricTip.detail,
+        isGreatSuccess: false,
+        timestamp: 0,
+      }
+    : state.lastCouncilReport ?? {
+        speakerId: advisorFallbackId,
+        title: `수석 군사 ${OFFICER_MAP[advisorFallbackId]?.name ?? ''}의 출진 브리핑`,
+        detail:
+          state.domestic.actionPoints > 0
+            ? `제${state.chapter}장 「${stage.locationName}」 출격 전 명령서(AP) ${state.domestic.actionPoints}장이 남아 있습니다. 최적 담당관으로 내정을 집행하고 군략을 고르신 뒤 출진하십시오.`
+            : `내정 집행을 마쳤습니다! 대장간 장비와 출진 진용을 점검하신 뒤 제${state.chapter}장으로 진군하시옵소서.`,
+        isGreatSuccess: false,
+        timestamp: 0,
+      };
   const advisorOfficer = OFFICER_MAP[advisorBanner.speakerId] ?? OFFICER_MAP[advisorFallbackId];
 
   const tabs: Array<{ id: CampTabId; label: string; icon: React.ReactNode; badge?: number }> = [
@@ -269,36 +302,60 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
     setActiveTab('blacksmith');
   };
 
+  const domesticDone = state.domestic.actionPoints === 0;
+  const equipOrTroopNeedsAction = woundedOfficersCount > 0 || hasEmptyEquipWithStock;
+  const hideQuickStripOnDesktop = activeTab === 'overview' || activeTab === 'deploy' || activeTab === 'prison';
+
+  const handleMetricClick = (title: string, detail: string) => {
+    setSelectedMetricTip((prev) => (prev?.title === title ? null : { title, detail }));
+  };
+
   return (
     <main
       className="council-view"
       style={{ backgroundImage: `url('${facility.bg}')` }}
     >
       <div className="council-backdrop-tint">
-        {/* 상단 국력 지표 6종 (실시간 내정 효과 부제 포함) */}
+        {/* 상단 국력 지표 6종 (클릭 시 어전 배너에 쉬운 해설 표시) */}
         <div className="stats-strip">
-          <div className="metric-box">
+          <button
+            type="button"
+            className="metric-box metric-box-btn"
+            onClick={() => handleMetricClick('군자금 (냥)', `대장간 장비 구매·5성 담금질·병력 충원·승진에 쓰입니다. 상업 수치(${state.domestic.commerce})가 높을수록 장마다 세수(+${bonuses.chapterTaxGold}냥)가 늘고 상점 할인(${bonuses.shopDiscountPct}%)이 적용됩니다.`)}
+          >
             <span className="metric-label"><Coins size={12} /> 군자금</span>
             <span className="metric-val">{state.domestic.gold.toLocaleString()}냥</span>
             <span className="metric-sub">
               세수 +{bonuses.chapterTaxGold} · 할인 {bonuses.shopDiscountPct}%
             </span>
-          </div>
-          <div className="metric-box">
+          </button>
+          <button
+            type="button"
+            className="metric-box metric-box-btn"
+            onClick={() => handleMetricClick('행군 군량 (석)', `전투 중 매 턴 아군 총 병력에 비례해 군량이 소모됩니다(예상 턴당 -${estTurnFood}석, 약 ${sustainTurns}턴 유지). 0석이 되면 기아로 사기·공격력이 떨어지므로 둔전을 올려 소모를 줄이세요.`)}
+          >
             <span className="metric-label"><Wheat size={12} /> 행군 군량</span>
             <span className="metric-val">{state.domestic.food.toLocaleString()}석</span>
             <span className="metric-sub">
               약 {sustainTurns}턴 · 수확 +{bonuses.chapterHarvestFood}
             </span>
-          </div>
-          <div className="metric-box">
+          </button>
+          <button
+            type="button"
+            className="metric-box metric-box-btn"
+            onClick={() => handleMetricClick('예비 병력 · 민심', `예비 병력은 손실된 출진 부대를 다시 채우는 데 쓰입니다. 민심(${state.domestic.order})이 높을수록 출진 초기 사기(+${bonuses.moraleBonus})와 매 장 의용병(+${bonuses.chapterVolunteerTroops}명)이 늘어납니다.`)}
+          >
             <span className="metric-label"><Users size={12} /> 예비 병력 · 민심</span>
             <span className="metric-val">{state.domestic.reserveTroops.toLocaleString()}명</span>
             <span className="metric-sub">
               민심 {state.domestic.order} (사기+{bonuses.moraleBonus}·의용+{bonuses.chapterVolunteerTroops})
             </span>
-          </div>
-          <div className="metric-box">
+          </button>
+          <button
+            type="button"
+            className="metric-box metric-box-btn"
+            onClick={() => handleMetricClick('출진 · 예상 전력', `이번 전역에는 최대 ${maxSlots}기까지 출전할 수 있습니다. 현재 출진 총 병력(${deployedTroopsTotal.toLocaleString()}명)과 적 총 병력(${enemyTotalPreview.toLocaleString()}명)을 비교해 준비 상태를 점검하세요.`)}
+          >
             <span className="metric-label"><Shield size={12} /> 출진 · 예상 전력</span>
             <span className="metric-val" style={{ fontSize: '0.92rem' }}>
               {state.deployRoster.length}/{maxSlots}기 · {deployedTroopsTotal.toLocaleString()}
@@ -306,8 +363,12 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
             <span className="metric-sub" style={{ color: deployedTroopsTotal >= enemyTotalPreview ? '#85e0a3' : '#ffab8c' }}>
               vs 적 {enemyTotalPreview.toLocaleString()}명 ({deployedTroopsTotal >= enemyTotalPreview ? '우세' : '열세'})
             </span>
-          </div>
-          <div className="metric-box">
+          </button>
+          <button
+            type="button"
+            className="metric-box metric-box-btn"
+            onClick={() => handleMetricClick('명령서(AP) · 훈련', `매 장마다 명령서(AP) ${state.domestic.maxActionPoints}장이 충전됩니다. AP가 남아 있으면 [⚡ 자동 위임]이나 4부 내정을 집행하세요. 훈련(${state.domestic.training})은 전 부대 최대 병력을 증감시킵니다.`)}
+          >
             <span className="metric-label">명령서(AP) · 훈련</span>
             <span className="metric-val" style={{ color: state.domestic.actionPoints > 0 ? '#ffe48f' : '#bfb098' }}>
               AP {state.domestic.actionPoints}/{state.domestic.maxActionPoints} · {state.domestic.training}
@@ -315,14 +376,18 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
             <span className="metric-sub">
               훈련 병력 {bonuses.trainingTroopBonus >= 0 ? `+${bonuses.trainingTroopBonus}` : bonuses.trainingTroopBonus}명
             </span>
-          </div>
-          <div className="metric-box">
+          </button>
+          <button
+            type="button"
+            className="metric-box metric-box-btn"
+            onClick={() => handleMetricClick('휘하 · 포로 · 군략', `총 40인의 여걸·명장 중 현재 ${state.recruitedIds.length}인이 합류했습니다. 전장에서 생포한 포로는 [포로 심문옥]에서 귀순시키며, 군략 「${activeDoctrine.name}」의 효과(${activeDoctrine.shortEffect})가 전투에 적용됩니다.`)}
+          >
             <span className="metric-label">휘하 · 포로 · 군략</span>
             <span className="metric-val" style={{ fontSize: '0.92rem' }}>
               {state.recruitedIds.length}/40 · 포로 {state.captives.length}
             </span>
             <span className="metric-sub">{activeDoctrine.name}</span>
-          </div>
+          </button>
         </div>
 
         {/* 어전 주청 배너 + 원클릭 출진 점검 알림칩 */}
@@ -339,6 +404,16 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
               <div className="advisor-title-row">
                 {advisorBanner.isGreatSuccess && <span className="seal-stamp advisor-great-seal">大成功</span>}
                 <strong>{advisorBanner.title}</strong>
+                {selectedMetricTip && (
+                  <button
+                    type="button"
+                    className="filter-chip"
+                    style={{ marginLeft: 6, padding: '1px 7px', fontSize: '0.68rem' }}
+                    onClick={() => setSelectedMetricTip(null)}
+                  >
+                    브리핑 복귀
+                  </button>
+                )}
               </div>
               <p>{advisorBanner.detail}</p>
             </div>
@@ -410,6 +485,67 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
               </div>
             </div>
 
+            {/* 초보자용 3단계 출격 준비 체크리스트 스텝퍼 */}
+            <div id="council-prep-stepper" className="council-prep-stepper" aria-label="출격 전 3단계 준비 체크리스트">
+              <div className={`prep-step-btn ${domesticDone ? 'is-done' : 'is-todo'}`}>
+                <button
+                  type="button"
+                  className="prep-step-main"
+                  onClick={() => setActiveTab('overview')}
+                >
+                  <span className="prep-step-idx">
+                    {domesticDone ? <CheckCircle2 size={14} /> : '1'}
+                  </span>
+                  <span className="prep-step-copy">
+                    <strong>1단계 · 내정 집행</strong>
+                    <small>{domesticDone ? '✓ AP 완료' : `AP ${state.domestic.actionPoints}장 남음`}</small>
+                  </span>
+                </button>
+                {!domesticDone && (
+                  <button
+                    type="button"
+                    className="prep-step-quick-btn"
+                    onClick={onAutoDomestic}
+                    title="남은 AP를 최적 담당관에게 자동 위임합니다"
+                  >
+                    <Zap size={11} /> 자동 위임
+                  </button>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className={`prep-step-btn prep-step-solo ${equipOrTroopNeedsAction ? 'is-todo' : 'is-done'}`}
+                onClick={() => setActiveTab(woundedOfficersCount > 0 ? 'deploy' : 'blacksmith')}
+              >
+                <span className="prep-step-idx">
+                  {equipOrTroopNeedsAction ? '2' : <CheckCircle2 size={14} />}
+                </span>
+                <span className="prep-step-copy">
+                  <strong>2단계 · 장비·병력 정비</strong>
+                  <small>
+                    {woundedOfficersCount > 0
+                      ? `손실 ${woundedOfficersCount}기 충원`
+                      : hasEmptyEquipWithStock
+                        ? '재고 장비 미장착'
+                        : '✓ 출진 준비 완료'}
+                  </small>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="prep-step-btn prep-step-solo is-launch"
+                onClick={() => onStartBattle(state.chapter)}
+              >
+                <span className="prep-step-idx"><Swords size={13} /></span>
+                <span className="prep-step-copy">
+                  <strong>3단계 · 전술 출진</strong>
+                  <small>제{state.chapter}장 「{stage.locationName}」</small>
+                </span>
+              </button>
+            </div>
+
             {/* 6탭 바 */}
             <nav className="camp-tabs" aria-label="군막 본영 메뉴">
               {tabs.map((t) => (
@@ -442,7 +578,10 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
             </div>
 
             {/* 빠른 무장 전환 가로 스트립 (모바일·장비/전직/화원 탭 편의) */}
-            <div className="camp-quick-officer-strip" aria-label="빠른 무장 전환">
+            <div
+              className={`camp-quick-officer-strip ${hideQuickStripOnDesktop ? 'hide-on-desktop-redundant' : ''}`}
+              aria-label="빠른 무장 전환"
+            >
               {recruitedOfficers.map((off) => {
                 const isActive = selectedOfficerId === off.id;
                 const up = canUpgradeOfficer(off.id);
@@ -468,6 +607,7 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
                 deployedTroopsTotal={deployedTroopsTotal}
                 estTurnFood={estTurnFood}
                 onRunDomestic={onRunDomestic}
+                onAutoDomestic={onAutoDomestic}
                 onSelectDoctrine={onSelectDoctrine}
                 onOpenDiplomacy={onOpenDiplomacy}
                 onStartBattle={onStartBattle}
@@ -499,6 +639,7 @@ export const CouncilView: React.FC<CouncilViewProps> = ({
                 onBuyEquipment={onBuyEquipment}
                 onBuyAndEquip={onBuyAndEquip}
                 onEquipBlacksmith={onEquipBlacksmith}
+                onAutoEquipBest={onAutoEquipBest}
                 onForgeEquipment={onForgeEquipment}
                 onBuyConsumable={onBuyConsumable}
                 onEquipTreasure={onEquipTreasure}

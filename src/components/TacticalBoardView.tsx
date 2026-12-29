@@ -6,6 +6,7 @@ import {
   FastForward,
   Flag,
   Flame,
+  HelpCircle,
   MessageSquareQuote,
   Package,
   SkipForward,
@@ -18,7 +19,7 @@ import {
 } from 'lucide-react';
 import { deriveElevationGrid, getStageByChapter } from '../data/campaigns';
 import { OFFICER_MAP } from '../data/officers';
-import { CONSUMABLE_DEFS, EQUIPMENT_MAP, getPromotedClassTitle } from '../data/progression';
+import { CONSUMABLE_DEFS, EQUIPMENT_MAP, getClassTierDef, getPromotedClassTitle } from '../data/progression';
 import { audioEngine } from '../engine/audioEngine';
 import {
   ANGLE_LABEL,
@@ -26,6 +27,7 @@ import {
   canTriggerAdjacentDuel,
   canTriggerFieldPersuade,
   computeCombatPreview,
+  computeEnemyThreatTiles,
   consumeTurnFood,
   executeDualBondSkill,
   executeUltimateSkill,
@@ -38,6 +40,7 @@ import {
   processTurnStartEffects,
   resolveBasicAttack,
   runEnemyTurnAll,
+  spawnTurnReinforcements,
   STRATAGEMS,
   TERRAIN_META,
   vectorToIsoDirection,
@@ -83,6 +86,8 @@ interface TacticalBoardViewProps {
   onConsumeBattleItem: (id: ConsumableId) => void;
   onBattleEnd: (summary: BattleSummaryPayload) => void;
   onRetreatToCouncil: () => void;
+  onOpenGuide?: () => void;
+  onPhasePlaying?: () => void;
 }
 
 interface PendingClash {
@@ -105,6 +110,8 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   onConsumeBattleItem,
   onBattleEnd,
   onRetreatToCouncil,
+  onOpenGuide,
+  onPhasePlaying,
 }) => {
   const stage = useMemo(() => getStageByChapter(stageChapter), [stageChapter]);
   const elevationGrid = useMemo(
@@ -117,6 +124,14 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   const [phase, setPhase] = useState<'intro' | 'playing' | 'outro' | 'defeat'>('intro');
   const [introIdx, setIntroIdx] = useState(0);
   const [outroIdx, setOutroIdx] = useState(0);
+  const onPhasePlayingRef = useRef(onPhasePlaying);
+  onPhasePlayingRef.current = onPhasePlaying;
+
+  useEffect(() => {
+    if (phase === 'playing') {
+      onPhasePlayingRef.current?.();
+    }
+  }, [phase]);
 
   const [turn, setTurn] = useState(1);
   const [grid, setGrid] = useState<TerrainType[][]>(() => stage.grid.map((r) => [...r]));
@@ -281,34 +296,44 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     }
     if (actionMode === 'stratagem') {
       const def = STRATAGEMS.find((s) => s.id === activeStratagem)!;
+      if (selectedUnit.mp < def.mpCost) return new Set<string>();
+      const tierRangeBonus = selectedOfficer
+        ? getClassTierDef(selectedOfficer.unitClass, selectedUnit.classTier ?? 1).rangeBonus
+        : 0;
+      const effRange = def.range + tierRangeBonus;
       return new Set(
         units
           .filter((u) => {
             if (u.hp <= 0) return false;
+            if (activeStratagem === 'cheer' && u.uid === selectedUnit.uid) return false;
             const d = Math.abs(u.x - selectedUnit.x) + Math.abs(u.y - selectedUnit.y);
-            if (d > def.range) return false;
+            if (d > effRange) return false;
             return def.target === 'enemy' ? u.side === 'enemy' : u.side === 'ally';
           })
           .map((u) => u.uid),
       );
     }
     if (actionMode === 'ultimate' && selectedOfficer?.ultimate && selectedUnit.spirit >= 100) {
+      const wantSide = selectedOfficer.ultimate.kind === 'aoe_heal' ? 'ally' : 'enemy';
       return new Set(
         units
           .filter(
             (u) =>
               u.hp > 0 &&
+              u.side === wantSide &&
               Math.abs(u.x - selectedUnit.x) + Math.abs(u.y - selectedUnit.y) <= selectedOfficer.ultimate!.range,
           )
           .map((u) => u.uid),
       );
     }
     if (actionMode === 'dual' && activeDualInfo) {
+      const wantSide = activeDualInfo.skill.kind === 'aoe_heal' ? 'ally' : 'enemy';
       return new Set(
         units
           .filter(
             (u) =>
               u.hp > 0 &&
+              u.side === wantSide &&
               Math.abs(u.x - selectedUnit.x) + Math.abs(u.y - selectedUnit.y) <= activeDualInfo.skill.range,
           )
           .map((u) => u.uid),
@@ -319,14 +344,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
 
   const threatKeys = useMemo(() => {
     if (!showThreat) return new Set<string>();
-    const set = new Set<string>();
-    for (const u of units) {
-      if (u.side !== 'enemy' || u.hp <= 0) continue;
-      for (const p of getReachableTiles(u, units, grid)) {
-        set.add(`${p.x},${p.y}`);
-      }
-    }
-    return set;
+    return computeEnemyThreatTiles(units, grid);
   }, [showThreat, units, grid]);
 
   // 인접 전용 단기접전 / 전장 회유 / 2인 합체 오의 후보
@@ -485,15 +503,19 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
   const checkBattleState = (nextUnits: TacticalUnit[], nextTurn: number) => {
     const aliveAllies = nextUnits.filter((u) => u.side === 'ally' && u.hp > 0);
     const aliveEnemies = nextUnits.filter((u) => u.side === 'enemy' && u.hp > 0);
-    const bossDead = !nextUnits.some((u) => u.boss && u.hp > 0);
+    const bossDead = nextUnits.some((u) => u.boss) && !nextUnits.some((u) => u.boss && u.hp > 0);
 
-    if (aliveEnemies.length === 0 || (stage.isTraining ? aliveEnemies.length === 0 : bossDead)) {
+    if (aliveAllies.length === 0) {
+      setPhase('defeat');
+      return true;
+    }
+    if (aliveEnemies.length === 0 || bossDead) {
       audioEngine.playSfx('drum');
       setPhase('outro');
       setOutroIdx(0);
       return true;
     }
-    if (aliveAllies.length === 0 || nextTurn > stage.maxTurns) {
+    if (nextTurn > stage.maxTurns) {
       setPhase('defeat');
       return true;
     }
@@ -668,10 +690,24 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
           stratExp,
         );
         const nextUnits = units.map((u) => {
+          if (u.uid === occupant.uid && u.uid === selectedUnit.uid) {
+            return {
+              ...expCaster,
+              hp: stratRes.updatedTarget.hp,
+              statuses: stratRes.updatedTarget.statuses,
+              morale: stratRes.updatedTarget.morale,
+            };
+          }
           if (u.uid === occupant.uid) return stratRes.updatedTarget;
           if (u.uid === selectedUnit.uid) return expCaster;
           return u;
         });
+        const isMonarch = occupant.officerId === 'xiangyu' || occupant.officerId === 'liubang';
+        if (occupant.side === 'enemy' && occupant.hp > 0 && stratRes.updatedTarget.hp <= 0 && !isMonarch && Math.random() < 0.4) {
+          setCapturedOfficerIds((prev) => (prev.includes(occupant.officerId) ? prev : [...prev, occupant.officerId]));
+          addPopup(occupant.x, occupant.y - 0.5, '생포 성공!', '#ffd778', 1.15);
+          pushLog(`【포로 생포】 책략 격파 혼란 중 ${OFFICER_MAP[occupant.officerId]?.name ?? occupant.officerId}을(를) 생포했습니다!`);
+        }
         setUnits(nextUnits);
         setGrid(stratRes.nextGrid);
         addPopup(
@@ -898,42 +934,11 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     const nextTurn = turn + 1;
 
     let mergedUnits = aiRes.nextUnits;
-    // 중반 적 증원 이벤트
-    const reinf = (stage.reinforcements ?? []).find((r) => r.turn === nextTurn);
-    if (reinf) {
-      const added: TacticalUnit[] = [];
-      reinf.spawns.forEach((sp, i) => {
-        if (mergedUnits.some((u) => u.x === sp.x && u.y === sp.y && u.hp > 0)) return;
-        const off = OFFICER_MAP[sp.officerId];
-        if (!off) return;
-        const maxTroops = 3400 + stage.chapter * 520;
-        added.push({
-          uid: `enemy_reinf_${nextTurn}_${i}_${off.id}`,
-          officerId: off.id,
-          side: 'enemy',
-          x: sp.x,
-          y: sp.y,
-          hp: maxTroops,
-          maxHp: maxTroops,
-          mp: Math.max(40, Math.round(off.stats.int * 0.85)),
-          maxMp: Math.max(40, Math.round(off.stats.int * 0.85)),
-          morale: 96,
-          spirit: 40,
-          hasMoved: false,
-          hasActed: false,
-          statuses: {},
-          facing: 'left',
-          isoFacing: 'SW',
-          level: Math.max(2, stage.chapter * 2),
-          exp: 0,
-          classTier: stage.chapter >= 4 ? 2 : 1,
-          rankId: 'zahao',
-        });
-      });
-      if (added.length > 0) {
-        mergedUnits = [...mergedUnits, ...added];
-        pushLog(`【적 증원 출현!】 ${added.map((a) => OFFICER_MAP[a.officerId]?.name).join('·')} 부대가 전장에 도착했습니다!`);
-      }
+    // 중반 적 증원 이벤트 (아군 영입 무장 중복 방지 + 반대 진영 예비 풀 대체)
+    const added = spawnTurnReinforcements(stage, nextTurn, state.faction, mergedUnits, state.recruitedIds);
+    if (added.length > 0) {
+      mergedUnits = [...mergedUnits, ...added];
+      pushLog(`【적 증원 출현!】 ${added.map((a) => OFFICER_MAP[a.officerId]?.name).join('·')} 부대가 전장에 도착했습니다!`);
     }
 
     const allyStart = processTurnStartEffects(mergedUnits, 'ally', aiRes.nextGrid, foodRes.isStarving);
@@ -958,6 +963,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       return;
     }
 
+    const expMult = state.warDoctrine === 'spoils_hunt' ? 1.2 : 1;
     let res: { nextUnits: TacticalUnit[]; nextGrid: TerrainType[][]; log: string };
     if (cutinData.dualSkill && cutinData.partnerUid) {
       const partner = units.find((u) => u.uid === cutinData.partnerUid)!;
@@ -972,8 +978,31 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
       );
       addPopup(cutinData.targetX, cutinData.targetY, `連環 -${cutinData.dualSkill.powerTroops.toLocaleString()}`, '#ffe875', 1.35);
     } else {
-      res = executeUltimateSkill(caster, cutinData.targetX, cutinData.targetY, units, grid);
+      res = executeUltimateSkill(caster, cutinData.targetX, cutinData.targetY, units, grid, expMult);
       addPopup(cutinData.targetX, cutinData.targetY, '奧義 炸裂!', '#ffdf75', 1.3);
+    }
+
+    // 오의/합체 오의로 격파된 비군주 적장 40% 생포 판정
+    const newlyCaptured: string[] = [];
+    for (const nextU of res.nextUnits) {
+      if (nextU.side !== 'enemy' || nextU.hp > 0) continue;
+      const prevU = units.find((u) => u.uid === nextU.uid);
+      if (!prevU || prevU.hp <= 0) continue;
+      const isMonarch = nextU.officerId === 'xiangyu' || nextU.officerId === 'liubang';
+      if (!isMonarch && Math.random() < 0.4) {
+        newlyCaptured.push(nextU.officerId);
+        addPopup(nextU.x, nextU.y - 0.5, '생포 성공!', '#ffd778', 1.15);
+      }
+    }
+    if (newlyCaptured.length > 0) {
+      setCapturedOfficerIds((prev) => {
+        const merged = [...prev];
+        for (const id of newlyCaptured) {
+          if (!merged.includes(id)) merged.push(id);
+        }
+        return merged;
+      });
+      pushLog(`【포로 생포】 오의 충격 속 ${newlyCaptured.map((id) => OFFICER_MAP[id]?.name ?? id).join('·')}을(를) 생포했습니다!`);
     }
 
     setUnits(res.nextUnits);
@@ -1057,7 +1086,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
 
   // 전장 결산 페이로드 생성
   const emitVictorySummary = () => {
-    const featTurns = stage.isTraining ? 6 : 8;
+    const featTurns = stage.feat.maxTurns ?? (stage.isTraining ? 6 : 8);
     const featAchieved = turn <= featTurns;
     onBattleEnd({
       victory: true,
@@ -1150,6 +1179,41 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
     ? getPromotedClassTitle(selectedOfficer.unitClass, selectedUnit.classTier)
     : getPromotedClassTitle(selectedOfficer.unitClass, 1);
 
+  const selTierRangeBonus = selectedUnit
+    ? getClassTierDef(selectedOfficer.unitClass, selectedUnit.classTier ?? 1).rangeBonus
+    : 0;
+
+  // 실시간 1줄 전술 안내 코치 메시지
+  let contextHint = '상단 아군 칩이나 전장의 파란 아군을 탭해 이동·행동을 지시하세요.';
+  if (selectedUnit && selectedUnit.side === 'ally') {
+    if (actionMode === 'attack') {
+      contextHint = previewTargetUid
+        ? '⚔ 교전 예측 확인! 적을 다시 탭하거나 [교전 확정] 버튼을 누르세요.'
+        : attackableUids.size > 0
+          ? '🎯 붉게 빛나는 적을 1번 탭해 피해 예측을 열고, 측면(1.2×)·배후(1.35×)를 노리세요.'
+          : '사거리 내 적이 없습니다. [이동]으로 적에게 접근하거나 [책략]을 사용하세요.';
+    } else if (actionMode === 'stratagem') {
+      const sDef = STRATAGEMS.find((s) => s.id === activeStratagem)!;
+      contextHint = selectedUnit.mp < sDef.mpCost
+        ? `기력이 부족합니다 (필요 MP ${sDef.mpCost}). 다른 책략을 고르거나 [군수품] 청심단을 쓰세요.`
+        : sDef.target === 'enemy'
+          ? `🔥 책략 「${sDef.name}」 — 사거리(${sDef.range + selTierRangeBonus}) 내 적을 탭해 발동하세요.`
+          : `💚 책략 「${sDef.name}」 — ${activeStratagem === 'cheer' ? '자신을 제외한 다른 아군' : '회복할 아군'}을 탭해 발동하세요.`;
+    } else if (actionMode === 'ultimate') {
+      contextHint = `✨ 오의 「${selectedOfficer.ultimate?.name ?? ''}」 — 강조된 표적 타일을 탭해 발동하세요!`;
+    } else if (actionMode === 'dual' && activeDualInfo) {
+      contextHint = `⚡ 합체 오의 「${activeDualInfo.skill.name}」 — 강조된 표적 타일을 탭해 발동하세요!`;
+    } else if (selectedUnit.hasMoved && selectedUnit.hasActed) {
+      contextHint = '이 부대는 행동을 마쳤습니다. 다른 아군을 선택하거나 [턴 종료]를 누르세요.';
+    } else if (adjacentDuelTargets.length > 0) {
+      contextHint = '⚔ 적과 인접! 우측 [단기접전]으로 승리 시 비군주 적장을 100% 생포할 수 있습니다!';
+    } else if (!selectedUnit.hasMoved) {
+      contextHint = '청옥색 타일을 탭해 이동하세요. 배경 드래그로 카메라 이동, 병참고(倉)·보물상자(寶)도 챙기세요!';
+    } else {
+      contextHint = '이동을 마쳤습니다. [공격]·[책략]·[단기접전]을 실행하거나 [방향·대기]로 방어 시선을 고정하세요.';
+    }
+  }
+
   return (
     <main className="battle-layout">
       {/* 좌측: 2.5D 쿼터뷰 Canvas 전장 영역 */}
@@ -1214,6 +1278,16 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
             >
               <FastForward size={13} /> {state.fastCombat ? '단축ON' : '일반'}
             </button>
+            {onOpenGuide && (
+              <button
+                id="btn-battle-help"
+                type="button"
+                className="btn-koei btn-koei-sm"
+                onClick={onOpenGuide}
+              >
+                <HelpCircle size={13} /> 도움말
+              </button>
+            )}
             <button id="btn-end-turn" type="button" className="btn-koei btn-koei-sm btn-koei-primary" onClick={handleEndTurn}>
               <SkipForward size={13} /> 턴 종료
             </button>
@@ -1253,6 +1327,11 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
                 </button>
               );
             })}
+        </div>
+
+        {/* 실시간 상황별 1줄 전술 코치 바 */}
+        <div className="battle-context-hint" role="status" aria-live="polite">
+          <span>{contextHint}</span>
         </div>
 
         {/* 2.5D Isometric Canvas */}
@@ -1372,7 +1451,14 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
                       type="button"
                       className={`btn-koei btn-koei-sm ${actionMode === 'stratagem' ? 'btn-koei-jade' : ''}`}
                       disabled={selectedUnit.hasActed}
-                      onClick={() => setActionMode('stratagem')}
+                      onClick={() => {
+                        const cur = STRATAGEMS.find((s) => s.id === activeStratagem);
+                        if (!cur || selectedUnit.mp < cur.mpCost) {
+                          const firstAffordable = STRATAGEMS.find((s) => selectedUnit.mp >= s.mpCost);
+                          if (firstAffordable) setActiveStratagem(firstAffordable.id);
+                        }
+                        setActionMode('stratagem');
+                      }}
                     >
                       <Flame size={13} /> 책략
                     </button>
@@ -1479,7 +1565,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
                           disabled={selectedUnit.mp < s.mpCost}
                           onClick={() => setActiveStratagem(s.id)}
                         >
-                          {s.name} (MP {s.mpCost}) — {s.description}
+                          {s.name} (MP {s.mpCost} · 사거리 {s.range + selTierRangeBonus}) — {s.description}
                         </button>
                       ))}
                     </div>
@@ -1570,6 +1656,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
             allyId={a.officerId}
             enemyId={e.officerId}
             equippedTreasures={state.equippedTreasures}
+            officerProgress={state.officerProgress}
             onFinish={handleDuelFinish}
           />
         );
@@ -1586,6 +1673,7 @@ export const TacticalBoardView: React.FC<TacticalBoardViewProps> = ({
             enemyId={e.officerId}
             purpose="battle"
             equippedTreasures={state.equippedTreasures}
+            officerProgress={state.officerProgress}
             onFinish={handlePersuadeFinish}
           />
         );

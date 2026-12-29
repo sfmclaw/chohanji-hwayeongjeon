@@ -87,7 +87,7 @@ export const DeployFormationTab: React.FC<DeployFormationTabProps> = ({
       </div>
 
       {/* 상단 편성 편의 버튼 바 */}
-      <div className="camp-toolbar">
+      <div id="deploy-toolbar" className="camp-toolbar">
         <div>
           <strong style={{ color: '#ebd08c', fontFamily: 'var(--font-serif)' }}>
             출진 진용 덱 (슬롯 순서 = 전장 초기 스폰 위치)

@@ -14,6 +14,8 @@ import {
 import { TREASURES } from '../src/data/treasures';
 import {
   addBondPoints,
+  autoEquipBestStock,
+  autoExecuteDomesticTurn,
   autoOptimizeDeployRoster,
   buyAndEquipBlacksmithItem,
   buyConsumable,
@@ -45,6 +47,7 @@ import {
   canTriggerAdjacentDuel,
   canTriggerFieldPersuade,
   computeCombatPreview,
+  computeEnemyThreatTiles,
   consumeTurnFood,
   executeDualBondSkill,
   executeUltimateSkill,
@@ -56,7 +59,17 @@ import {
   initBattleUnits,
   resolveBasicAttack,
   runEnemyTurnAll,
+  spawnTurnReinforcements,
+  STRATAGEMS,
 } from '../src/engine/tacticalEngine';
+import {
+  BATTLE_TUTORIAL_STEPS,
+  COUNCIL_TUTORIAL_STEPS,
+  loadTutorialState,
+  markTutorialDone,
+  resetTutorialState,
+  saveTutorialState,
+} from '../src/engine/tutorialEngine';
 import { gridToIsoScreen, isoScreenToGrid } from '../src/renderer/isometricRenderer';
 import { ALL_MAP_ASSET_KEYS } from '../src/renderer/mapAssetLoader';
 import {
@@ -570,4 +583,179 @@ describe('《초한지 화영전》 v2.2.0 내정 전면 개편 · 군략 · 편
     expect(foodSaved.consumed).toBeLessThan(foodBase.consumed);
   });
 });
+
+describe('《초한지 화영전》 v2.3.0 튜토리얼 · 자동화 · 코드리뷰 버그 수정 검증', () => {
+  it('군막 6단계 + 전장 5단계 튜토리얼 정의와 저장/완료/초기화가 Node·브라우저 환경에서 안전하게 동작한다', () => {
+    expect(COUNCIL_TUTORIAL_STEPS).toHaveLength(6);
+    expect(BATTLE_TUTORIAL_STEPS).toHaveLength(5);
+    expect(COUNCIL_TUTORIAL_STEPS.every((s) => s.targetSelector && s.requiredCampTab)).toBe(true);
+    expect(BATTLE_TUTORIAL_STEPS.every((s) => s.targetSelector && s.title.length > 0)).toBe(true);
+
+    expect(loadTutorialState()).toEqual({ councilDone: false, battleDone: false });
+    saveTutorialState({ councilDone: true, battleDone: false });
+    markTutorialDone('council');
+    resetTutorialState();
+  });
+
+  it('autoExecuteDomesticTurn이 남은 AP를 모두 집행하고 국력 지표를 상승시킨다', () => {
+    const base = createInitialGameState('han', 'koei');
+    const out = autoExecuteDomesticTurn(base, () => 0.99);
+    expect(out.nextState.domestic.actionPoints).toBe(0);
+    expect(out.message).toContain('자동 내정 위임 완료');
+    const gained =
+      out.nextState.domestic.commerce - base.domestic.commerce +
+      out.nextState.domestic.agriculture - base.domestic.agriculture +
+      out.nextState.domestic.order - base.domestic.order +
+      out.nextState.domestic.reserveTroops - base.domestic.reserveTroops;
+    expect(gained).toBeGreaterThan(0);
+    expect(out.nextState.lastCouncilReport?.title).toContain('자동 내정');
+  });
+
+  it('autoEquipBestStock이 보유 재고 중 최고 성능 무기·갑옷·군마를 빈 슬롯에 자동 장착한다', () => {
+    let s = createInitialGameState('han', 'story');
+    s = {
+      ...s,
+      equipmentStock: {
+        ...s.equipmentStock,
+        wpn_bronze_halberd: 1,
+        wpn_twin_swords: 1,
+        arm_han_lamellar: 1,
+        mnt_scout_pony: 1,
+      },
+      officerProgress: {
+        ...s.officerProgress,
+        lvzhi: {
+          ...s.officerProgress.lvzhi,
+          equipment: {},
+        },
+      },
+    };
+    const res = autoEquipBestStock(s, 'lvzhi');
+    expect(res.message).toContain('자동 장착 완료');
+    expect(res.nextState.officerProgress.lvzhi.equipment.weapon).toBe('wpn_twin_swords');
+    expect(res.nextState.officerProgress.lvzhi.equipment.armor).toBe('arm_han_lamellar');
+    expect(res.nextState.officerProgress.lvzhi.equipment.mount).toBe('mnt_scout_pony');
+  });
+
+  it('전장 0~6장 모두 stage.feat.maxTurns가 일관되게 정의되어 있다', () => {
+    expect(TRAINING_STAGE.feat.maxTurns).toBe(6);
+    for (const st of CAMPAIGN_STAGES) {
+      expect(st.feat.maxTurns, `제${st.chapter}장 feat.maxTurns 누락`).toBeDefined();
+      expect(st.feat.maxTurns!).toBeGreaterThanOrEqual(8);
+      expect(st.feat.maxTurns!).toBeLessThanOrEqual(st.maxTurns);
+    }
+  });
+
+  it('spawnTurnReinforcements가 이미 합류한 아군 중복 스폰을 막고 빈 타일에 예비 풀로 대체 배치한다', () => {
+    const stageWithReinf = CAMPAIGN_STAGES.find((st) => (st.reinforcements?.length ?? 0) > 0)!;
+    const reinf = stageWithReinf.reinforcements![0];
+    const alreadyRecruited = reinf.spawns.map((sp) => sp.officerId);
+    const currUnits = [
+      {
+        uid: 'blocker_1',
+        officerId: 'liubang',
+        side: 'ally' as const,
+        x: reinf.spawns[0].x,
+        y: reinf.spawns[0].y,
+        hp: 4000,
+        maxHp: 4000,
+        mp: 40,
+        maxMp: 40,
+        morale: 100,
+        spirit: 0,
+        hasMoved: false,
+        hasActed: false,
+        statuses: {},
+        facing: 'right' as const,
+        isoFacing: 'NE' as const,
+        level: 1,
+        exp: 0,
+        classTier: 1 as const,
+        rankId: 'zahao' as const,
+      },
+    ];
+    const spawned = spawnTurnReinforcements(stageWithReinf, reinf.turn, 'han', currUnits, alreadyRecruited);
+    expect(spawned.length).toBe(reinf.spawns.length);
+    for (const sp of spawned) {
+      expect(alreadyRecruited).not.toContain(sp.officerId);
+      expect(`${sp.x},${sp.y}`).not.toBe(`${currUnits[0].x},${currUnits[0].y}`);
+    }
+  });
+
+  it('computeEnemyThreatTiles가 궁병 사거리(2)를 포함해 단순 이동 범위보다 넓게 계산한다', () => {
+    const stage = CAMPAIGN_STAGES[0];
+    const plainGrid = stage.grid.map((r) => r.map(() => 'plain' as const));
+    const archerId = ALL_OFFICERS.find((o) => o.unitClass === 'archer')!.id;
+    const enemyArcher = {
+      uid: 'e_arch',
+      officerId: archerId,
+      side: 'enemy' as const,
+      x: 6,
+      y: 5,
+      hp: 3000,
+      maxHp: 3000,
+      mp: 30,
+      maxMp: 30,
+      morale: 90,
+      spirit: 0,
+      hasMoved: false,
+      hasActed: false,
+      statuses: {},
+      facing: 'left' as const,
+      isoFacing: 'SW' as const,
+      level: 1,
+      exp: 0,
+      classTier: 1 as const,
+      rankId: 'zahao' as const,
+    };
+    const moveOnly = getReachableTiles(enemyArcher, [enemyArcher], plainGrid);
+    const threat = computeEnemyThreatTiles([enemyArcher], plainGrid);
+    expect(threat.size).toBeGreaterThan(moveOnly.length);
+  });
+
+  it('executeUltimateSkill이 시전자에게 EXP(+45 × 배율)를 정상 지급한다', () => {
+    const s = createInitialGameState('han', 'koei');
+    const units = initBattleUnits(CAMPAIGN_STAGES[0], 'han', 'koei', 55, s.equippedTreasures);
+    const xufu = { ...units.find((u) => u.officerId === 'xufu')!, spirit: 100, exp: 0 };
+    const enemy = units.find((u) => u.side === 'enemy')!;
+    const out = executeUltimateSkill(xufu, enemy.x, enemy.y, units.map((u) => (u.uid === xufu.uid ? xufu : u)), CAMPAIGN_STAGES[0].grid, 1);
+    const afterCaster = out.nextUnits.find((u) => u.uid === xufu.uid)!;
+    expect(afterCaster.exp).toBe(45);
+    expect(afterCaster.spirit).toBe(0);
+    expect(afterCaster.hasActed).toBe(true);
+  });
+
+  it('일기토(initDuel/stepDuelRound)와 설전(initDebate/stepDebateRound)에 장비·강화(officerProgress)가 반영된다', () => {
+    let s = createInitialGameState('han', 'story');
+    s = buyAndEquipBlacksmithItem(s, 'hanxin', 'wpn_twin_swords').nextState;
+    s = forgeOfficerEquipment(s, 'hanxin', 'weapon').nextState;
+
+    const duelBase = initDuel('hanxin', 'xiangyu', {});
+    const duelGeared = initDuel('hanxin', 'xiangyu', {}, s.officerProgress);
+    expect(duelGeared.allyMaxHp).toBeGreaterThan(duelBase.allyMaxHp);
+
+    const debateBase = initDebate('hanxin', 'fanzeng', 'diplomacy', {}, () => 0.3);
+    const debateGeared = initDebate('hanxin', 'fanzeng', 'diplomacy', {}, () => 0.3, s.officerProgress);
+    expect(debateGeared.allyMaxMental).toBeGreaterThan(debateBase.allyMaxMental);
+  });
+
+  it('책략 정의(STRATAGEMS) 중 격려무(cheer)는 아군 대상이며 MP 비용이 양수이다', () => {
+    const cheer = STRATAGEMS.find((s) => s.id === 'cheer')!;
+    expect(cheer.target).toBe('ally');
+    expect(cheer.mpCost).toBeGreaterThan(0);
+    expect(STRATAGEMS.every((s) => s.mpCost > 0 && s.range >= 1)).toBe(true);
+  });
+
+  it('autoEquipBestStock은 장착 중인 장비보다 약한 재고는 교체하지 않는다', () => {
+    let s = createInitialGameState('han', 'story');
+    s = buyAndEquipBlacksmithItem(s, 'lvzhi', 'wpn_twin_swords').nextState;
+    s = {
+      ...s,
+      equipmentStock: { ...s.equipmentStock, wpn_bronze_halberd: 1 },
+    };
+    const res = autoEquipBestStock(s, 'lvzhi');
+    expect(res.nextState.officerProgress.lvzhi.equipment.weapon).toBe('wpn_twin_swords');
+  });
+});
+
 

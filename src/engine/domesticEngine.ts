@@ -1120,3 +1120,130 @@ export function resolvePrisonerAction(
     message: msg,
   };
 }
+
+/**
+ * 초보자 편의: 남은 명령서(AP)를 현재 국력 우선순위에 따라 최적 담당관으로 일괄 자동 집행
+ */
+export function autoExecuteDomesticTurn(
+  state: GameState,
+  rng: () => number = Math.random,
+): DomesticResult {
+  if (state.domestic.actionPoints <= 0) {
+    return { nextState: state, message: '남은 명령서(AP)가 없습니다. 이제 출진 준비를 진행하십시오.' };
+  }
+
+  let curr = state;
+  const startGold = state.domestic.gold;
+  const startFood = state.domestic.food;
+  const startReserve = state.domestic.reserveTroops;
+  const startOrder = state.domestic.order;
+  const executedCommands: string[] = [];
+  let greatCount = 0;
+
+  while (curr.domestic.actionPoints > 0) {
+    const woundedCount = curr.deployRoster.filter((oid) => {
+      const p = curr.officerProgress[oid];
+      if (!p) return false;
+      return p.troops < computeMaxTroops(oid, p, curr.domestic.training);
+    }).length;
+
+    let cmd: DomesticCommandId;
+    if (curr.domestic.food < 1750) {
+      cmd = 'agriculture';
+    } else if (woundedCount > 0 && curr.domestic.reserveTroops < 2500) {
+      cmd = 'recruit';
+    } else if (curr.domestic.commerce < 70 && executedCommands.filter((c) => c === '상업').length < 2) {
+      cmd = 'commerce';
+    } else if (curr.domestic.order < 72 && !executedCommands.includes('치안')) {
+      cmd = 'order';
+    } else if (curr.domestic.agriculture < 70 && executedCommands.filter((c) => c === '둔전').length < 1) {
+      cmd = 'agriculture';
+    } else if (curr.domestic.reserveTroops < 4800 && !executedCommands.includes('모병')) {
+      cmd = 'recruit';
+    } else {
+      cmd = 'commerce';
+    }
+
+    const topMinister = recommendDomesticOfficers(curr, cmd)[0]?.officerId ?? curr.recruitedIds[0];
+    const res = executeDomesticCommand(curr, cmd, topMinister, rng);
+    curr = res.nextState;
+    if (curr.lastCouncilReport?.isGreatSuccess) greatCount += 1;
+    executedCommands.push(
+      cmd === 'commerce' ? '상업' : cmd === 'agriculture' ? '둔전' : cmd === 'recruit' ? '모병' : '치안',
+    );
+  }
+
+  const dGold = curr.domestic.gold - startGold;
+  const dFood = curr.domestic.food - startFood;
+  const dReserve = curr.domestic.reserveTroops - startReserve;
+  const dOrder = curr.domestic.order - startOrder;
+
+  const summaryParts: string[] = [];
+  if (dGold > 0) summaryParts.push(`군자금 +${dGold.toLocaleString()}냥`);
+  if (dFood > 0) summaryParts.push(`군량 +${dFood.toLocaleString()}석`);
+  if (dReserve > 0) summaryParts.push(`예비병 +${dReserve.toLocaleString()}명`);
+  if (dOrder > 0) summaryParts.push(`민심 +${dOrder}`);
+
+  const msg = `자동 내정 위임 완료! (${executedCommands.join('·')}) → ${summaryParts.join(', ')}${greatCount > 0 ? ` · 대성공 ${greatCount}회!` : ''}`;
+  const speakerId = curr.faction === 'chu' ? 'fanzeng' : 'xiaohe';
+
+  return {
+    nextState: {
+      ...curr,
+      lastCouncilReport: makeReport(speakerId, '최적 담당관 자동 내정 완료', msg, greatCount > 0),
+      tacticalLog: appendLog(curr, msg),
+    },
+    message: msg,
+  };
+}
+
+/**
+ * 초보자 편의: 보유 재고(equipmentStock) 중 빈 슬롯 또는 상위 등급 장비를 선택 무장에게 자동 장착
+ */
+export function autoEquipBestStock(state: GameState, officerId: string): DomesticResult {
+  const off = OFFICER_MAP[officerId];
+  if (!off) return { nextState: state, message: '대상 무장을 찾을 수 없습니다.' };
+
+  let curr = state;
+  const equippedNames: string[] = [];
+
+  const scoreItem = (itemId: string | undefined) => {
+    if (!itemId) return -1;
+    const it = EQUIPMENT_MAP[itemId];
+    if (!it) return -1;
+    const statSum = Object.values(it.bonus).reduce((s, v) => s + (v ?? 0), 0);
+    return statSum * 10 + (it.troopBonus ?? 0) * 0.04 + (it.moveBonus ?? 0) * 60;
+  };
+
+  for (const slot of ['weapon', 'armor', 'mount'] as const) {
+    const prog = curr.officerProgress[officerId] ?? createDefaultOfficerProgress(officerId, curr.domestic.training);
+    const currItemId = prog.equipment[slot];
+    const currScore = scoreItem(currItemId);
+
+    const bestCandidate = Object.entries(curr.equipmentStock)
+      .filter(([id, qty]) => qty > 0 && EQUIPMENT_MAP[id]?.slot === slot)
+      .map(([id]) => ({ id, score: scoreItem(id) }))
+      .sort((a, b) => b.score - a.score)[0];
+
+    if (bestCandidate && bestCandidate.score > currScore) {
+      const res = equipBlacksmithItem(curr, officerId, bestCandidate.id);
+      curr = res.nextState;
+      equippedNames.push(EQUIPMENT_MAP[bestCandidate.id].name);
+    }
+  }
+
+  if (equippedNames.length === 0) {
+    return { nextState: state, message: `${off.name}에게 바로 장착할 상위 재고 장비가 없습니다.` };
+  }
+
+  const msg = `${off.name}에게 보유 재고 [${equippedNames.join(' · ')}] 자동 장착 완료!`;
+  return {
+    nextState: {
+      ...curr,
+      lastCouncilReport: makeReport(officerId, '보유 장비 자동 장착', msg),
+      tacticalLog: appendLog(curr, msg),
+    },
+    message: msg,
+  };
+}
+

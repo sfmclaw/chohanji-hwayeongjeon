@@ -97,6 +97,10 @@ export const PrisonerModal: React.FC<PrisonerModalProps> = ({
               “{captive.resistance <= 65 ? '그대의 대의와 예우가 허언은 아닌 듯하군요…' : prisoner.lines.debateStart}”
             </blockquote>
 
+            <div className="promo-beginner-hint" style={{ marginBottom: 8 }}>
+              💡 처우 팁: <strong>명분 설득</strong>(무료·지력 승부)으로 즉시 등용하거나, <strong>황금 예우</strong>로 항심을 낮추세요. 당장 필요 없다면 <strong>명예 석방</strong>으로 금화·민심·인연을 챙길 수 있습니다.
+            </div>
+
             <div className="prisoner-actions">
               <button
                 id="btn-prisoner-debate"

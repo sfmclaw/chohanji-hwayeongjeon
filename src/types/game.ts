@@ -249,6 +249,7 @@ export interface StageTacticalFeat {
   id: string;
   title: string;
   description: string;
+  maxTurns?: number;
   rewardGold: number;
   rewardTreasureId?: string;
 }

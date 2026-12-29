@@ -3,29 +3,40 @@ import { Swords } from 'lucide-react';
 import { OFFICER_MAP } from '../data/officers';
 import { audioEngine } from '../engine/audioEngine';
 import { DUEL_CMD_LABEL, initDuel, stepDuelRound } from '../engine/duelAndDebateEngine';
-import type { DuelCommand, DuelState } from '../types/game';
+import type { DuelCommand, DuelState, OfficerProgress } from '../types/game';
 import { FullBodyStage } from './FullBodyStage';
 
 interface DuelModalProps {
   allyId: string;
   enemyId: string;
   equippedTreasures: Record<string, string>;
+  officerProgress?: Record<string, OfficerProgress>;
   onFinish: (result: 'ally' | 'enemy' | 'draw') => void;
 }
+
+const DUEL_CMD_SUB: Record<DuelCommand, string> = {
+  heavy: '방어 제압 · 고피해',
+  guard: '견제 반격 · 피해 경감',
+  feint: '강공 역습 · 투지+25',
+  arcane: '투지50 소모 · 필살기',
+};
 
 export const DuelModal: React.FC<DuelModalProps> = ({
   allyId,
   enemyId,
   equippedTreasures,
+  officerProgress = {},
   onFinish,
 }) => {
-  const [duel, setDuel] = useState<DuelState>(() => initDuel(allyId, enemyId, equippedTreasures));
+  const [duel, setDuel] = useState<DuelState>(() =>
+    initDuel(allyId, enemyId, equippedTreasures, officerProgress),
+  );
   const ally = OFFICER_MAP[allyId];
   const enemy = OFFICER_MAP[enemyId];
 
   const handleCmd = (cmd: DuelCommand) => {
     audioEngine.playSfx(cmd === 'arcane' ? 'fire' : 'sword');
-    setDuel((prev) => stepDuelRound(prev, cmd, equippedTreasures));
+    setDuel((prev) => stepDuelRound(prev, cmd, equippedTreasures, undefined, Math.random, officerProgress));
   };
 
   return (
@@ -34,6 +45,10 @@ export const DuelModal: React.FC<DuelModalProps> = ({
         <div className="modal-header">
           <h2><Swords size={18} /> 일기토(單騎接戰) · 제 {duel.round} / {duel.maxRounds} 합</h2>
           <span style={{ fontSize: '0.8rem', color: '#c9a050' }}>강공 &gt; 방어 &gt; 견제 &gt; 강공</span>
+        </div>
+
+        <div className="versus-guide-banner">
+          ⚔ 승리 시 적 부대 즉시 격파 + 비군주 적장 <strong>100% 생포!</strong> (강화 무기·레벨 능력치 반영)
         </div>
 
         <div
@@ -80,16 +95,17 @@ export const DuelModal: React.FC<DuelModalProps> = ({
               ))}
             </div>
             {!duel.finished ? (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+              <div className="duel-cmd-grid">
                 {(['heavy', 'guard', 'feint', 'arcane'] as DuelCommand[]).map((cmd) => (
                   <button
                     key={cmd}
                     type="button"
-                    className={`btn-koei ${cmd === 'arcane' ? 'btn-koei-primary' : ''}`}
+                    className={`btn-koei duel-cmd-btn ${cmd === 'arcane' ? 'btn-koei-primary' : ''}`}
                     disabled={cmd === 'arcane' && duel.allySpirit < 50}
                     onClick={() => handleCmd(cmd)}
                   >
-                    {DUEL_CMD_LABEL[cmd]}
+                    <strong>{DUEL_CMD_LABEL[cmd]}</strong>
+                    <small>{DUEL_CMD_SUB[cmd]}</small>
                   </button>
                 ))}
               </div>

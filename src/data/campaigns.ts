@@ -653,10 +653,20 @@ const STAGE_META_V2: Record<number, Pick<TacticalStageDef, 'chests' | 'depotFood
   },
 };
 
-// 전 6장에 v2.0 고저차·보물상자·증원 메타데이터 주입
+const FEAT_MAX_TURNS: Record<number, number> = {
+  1: 8,
+  2: 8,
+  3: 8,
+  4: 9,
+  5: 9,
+  6: 10,
+};
+
+// 전 6장에 v2.0 고저차·보물상자·증원·특훈 목표 턴 메타데이터 주입
 for (const st of CAMPAIGN_STAGES) {
   const extra = STAGE_META_V2[st.chapter];
   st.elevationGrid = deriveElevationGrid(st.grid);
+  st.feat.maxTurns = FEAT_MAX_TURNS[st.chapter] ?? 8;
   if (extra) {
     st.chests = extra.chests;
     st.depotFood = extra.depotFood;
@@ -706,6 +716,7 @@ export const TRAINING_STAGE: TacticalStageDef = {
     id: 'feat_training',
     title: '일취월장 연무',
     description: '6턴 이내에 교관진을 제압하면 전직인수 + 군자금 추가 포상',
+    maxTurns: 6,
     rewardGold: 280,
   },
   chuAllies: [

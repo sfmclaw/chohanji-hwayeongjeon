@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { BookOpen, Home, Save, Volume2, VolumeX } from 'lucide-react';
+import { BookOpen, HelpCircle, Home, Save, Volume2, VolumeX } from 'lucide-react';
 import { getStageByChapter } from './data/campaigns';
 import { OFFICER_MAP } from './data/officers';
 import { audioEngine } from './engine/audioEngine';
 import {
   addBondPoints,
+  autoEquipBestStock,
+  autoExecuteDomesticTurn,
   autoOptimizeDeployRoster,
   buyAndEquipBlacksmithItem,
   buyConsumable,
@@ -28,6 +30,13 @@ import {
   type DomesticCommandId,
 } from './engine/domesticEngine';
 import { hasAnySave, saveGame } from './engine/saveEngine';
+import {
+  BATTLE_TUTORIAL_STEPS,
+  COUNCIL_TUTORIAL_STEPS,
+  loadTutorialState,
+  markTutorialDone,
+  type TutorialProgressState,
+} from './engine/tutorialEngine';
 import type {
   BattleSummaryPayload,
   CaptiveRecord,
@@ -46,6 +55,8 @@ import { PrisonerModal } from './components/PrisonerModal';
 import { SaveSlotModal } from './components/SaveSlotModal';
 import { TacticalBoardView } from './components/TacticalBoardView';
 import { TitleScreen } from './components/TitleScreen';
+import { InteractiveTutorialOverlay } from './components/tutorial/InteractiveTutorialOverlay';
+import { TutorialGuideModal, type GuideTabId } from './components/tutorial/TutorialGuideModal';
 
 export const App: React.FC = () => {
   const [selectedFaction, setSelectedFaction] = useState<PlayableFactionId>('han');
@@ -63,14 +74,29 @@ export const App: React.FC = () => {
   const [muted, setMuted] = useState(false);
   const [saveExists, setSaveExists] = useState(() => hasAnySave());
 
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideInitialTab, setGuideInitialTab] = useState<GuideTabId>('flow');
+  const [tutorialMode, setTutorialMode] = useState<null | 'council' | 'battle'>(null);
+  const [tutorialStep, setTutorialStep] = useState(0);
+  const [tutorialProgress, setTutorialProgress] = useState<TutorialProgressState>(() => loadTutorialState());
+
   useEffect(() => {
     if (!gameState) {
       audioEngine.stopBgm();
+      setTutorialMode(null);
       return;
     }
     if (gameState.phase === 'battle') audioEngine.startBgm('battle');
     else if (gameState.phase === 'council') audioEngine.startBgm('council');
   }, [gameState?.phase]);
+
+  // 군막 진입 시 최초 1회 입문 튜토리얼 자동 실행
+  useEffect(() => {
+    if (gameState?.phase === 'council' && !tutorialProgress.councilDone && tutorialMode === null) {
+      setTutorialMode('council');
+      setTutorialStep(0);
+    }
+  }, [gameState?.phase, tutorialProgress.councilDone, tutorialMode]);
 
   const commitState = (next: GameState) => {
     saveGame('auto', next);
@@ -78,17 +104,44 @@ export const App: React.FC = () => {
     setGameState(next);
   };
 
+  const openGuide = (tab: GuideTabId = 'flow') => {
+    setGuideInitialTab(tab);
+    setGuideOpen(true);
+  };
+
+  const closeTutorial = (kind: 'council' | 'battle') => {
+    setTutorialMode(null);
+    setTutorialStep(0);
+    setTutorialProgress(markTutorialDone(kind));
+  };
+
   const startNewCampaign = () => {
     audioEngine.playSfx('drum');
     const init = createInitialGameState(selectedFaction, selectedDifficulty);
     setActiveStageChapter(1);
     commitState(init);
+    if (!tutorialProgress.councilDone) {
+      setTutorialMode('council');
+      setTutorialStep(0);
+    }
   };
 
   const handleRunDomestic = (cmd: DomesticCommandId, officerId: string) => {
     if (!gameState) return;
     audioEngine.playSfx('click');
     commitState(executeDomesticCommand(gameState, cmd, officerId).nextState);
+  };
+
+  const handleAutoDomestic = () => {
+    if (!gameState) return;
+    audioEngine.playSfx('drum');
+    commitState(autoExecuteDomesticTurn(gameState).nextState);
+  };
+
+  const handleAutoEquipBest = (officerId: string) => {
+    if (!gameState) return;
+    audioEngine.playSfx('click');
+    commitState(autoEquipBestStock(gameState, officerId).nextState);
   };
 
   const handleBondComplete = (choice: DialogueChoice) => {
@@ -171,7 +224,8 @@ export const App: React.FC = () => {
   const handleBattleEnd = (summary: BattleSummaryPayload) => {
     if (!gameState || !summary.victory) return;
     const stage = getStageByChapter(summary.isTraining ? 0 : gameState.chapter);
-    const grade: 'S' | 'A' | 'B' = summary.turns <= 7 ? 'S' : summary.turns <= 10 ? 'A' : 'B';
+    const featTurns = stage.feat.maxTurns ?? (summary.isTraining ? 6 : 8);
+    const grade: 'S' | 'A' | 'B' = summary.turns <= featTurns ? 'S' : summary.turns <= featTurns + 3 ? 'A' : 'B';
 
     const nextOwned = [...gameState.ownedTreasureIds];
     if (!summary.isTraining && summary.featAchieved && stage.feat.rewardTreasureId && !nextOwned.includes(stage.feat.rewardTreasureId)) {
@@ -303,18 +357,27 @@ export const App: React.FC = () => {
           onStartNew={startNewCampaign}
           onOpenContinue={() => setSaveOpen(true)}
           onOpenCodex={() => openCodex(selectedFaction === 'chu' ? 'yuji' : 'lvzhi')}
+          onOpenGuide={() => openGuide('flow')}
         />
       ) : (
         <>
           <header className="top-bar">
             <div className="top-bar-brand">
               <span className="seal-stamp">{gameState.faction === 'chu' ? '楚' : '漢'}</span>
-              <span>초한지 화영전 v2</span>
+              <span>초한지 화영전 v2.3</span>
               <span style={{ fontSize: '0.78rem', color: '#c2b296', fontWeight: 400 }}>
                 {gameState.chapter}/6장 · {activeStage?.locationName}
               </span>
             </div>
             <div className="top-bar-actions">
+              <button
+                id="btn-topbar-tutorial"
+                type="button"
+                className="btn-koei btn-koei-sm btn-koei-primary"
+                onClick={() => openGuide(gameState.phase === 'battle' ? 'battle' : 'council')}
+              >
+                <HelpCircle size={14} /> 병법서
+              </button>
               <button
                 id="btn-topbar-codex"
                 type="button"
@@ -343,11 +406,16 @@ export const App: React.FC = () => {
           {gameState.phase === 'council' && (
             <CouncilView
               state={gameState}
+              activeTutorialTab={
+                tutorialMode === 'council' ? COUNCIL_TUTORIAL_STEPS[tutorialStep]?.requiredCampTab : undefined
+              }
               onRunDomestic={handleRunDomestic}
+              onAutoDomestic={handleAutoDomestic}
               onOpenBond={(oid) => setBondOfficerId(oid)}
               onOpenDiplomacy={() => setDiploDebateOpen(true)}
               onOpenCodex={openCodex}
               onStartBattle={(chapterOverride) => {
+                if (tutorialMode === 'council') closeTutorial('council');
                 const targetCh = chapterOverride !== undefined ? chapterOverride : gameState.chapter;
                 setActiveStageChapter(targetCh);
                 setGameState({ ...gameState, phase: 'battle' });
@@ -361,6 +429,7 @@ export const App: React.FC = () => {
               onBuyEquipment={(itemId) => commitState(buyEquipment(gameState, itemId).nextState)}
               onBuyAndEquip={(oid, itemId) => commitState(buyAndEquipBlacksmithItem(gameState, oid, itemId).nextState)}
               onEquipBlacksmith={(oid, itemId) => commitState(equipBlacksmithItem(gameState, oid, itemId).nextState)}
+              onAutoEquipBest={handleAutoEquipBest}
               onForgeEquipment={(oid, slot) => commitState(forgeOfficerEquipment(gameState, oid, slot).nextState)}
               onBuyConsumable={(cid) => commitState(buyConsumable(gameState, cid, 1).nextState)}
               onEquipTreasure={(oid, tid) => commitState(equipTreasure(gameState, oid, tid))}
@@ -391,8 +460,21 @@ export const App: React.FC = () => {
                   },
                 })
               }
-              onBattleEnd={handleBattleEnd}
-              onRetreatToCouncil={() => setGameState({ ...gameState, phase: 'council' })}
+              onBattleEnd={(summary) => {
+                if (tutorialMode === 'battle') closeTutorial('battle');
+                handleBattleEnd(summary);
+              }}
+              onRetreatToCouncil={() => {
+                if (tutorialMode === 'battle') closeTutorial('battle');
+                setGameState({ ...gameState, phase: 'council' });
+              }}
+              onOpenGuide={() => openGuide('battle')}
+              onPhasePlaying={() => {
+                if (!tutorialProgress.battleDone && tutorialMode === null) {
+                  setTutorialMode('battle');
+                  setTutorialStep(0);
+                }
+              }}
             />
           )}
 
@@ -441,6 +523,7 @@ export const App: React.FC = () => {
           enemyId={getStageByChapter(gameState.chapter).diplomacyTargetId}
           purpose="diplomacy"
           equippedTreasures={gameState.equippedTreasures}
+          officerProgress={gameState.officerProgress}
           onFinish={handleDiplomacyFinish}
         />
       )}
@@ -473,7 +556,58 @@ export const App: React.FC = () => {
           enemyId={prisonerDebateId}
           purpose="prisoner"
           equippedTreasures={gameState.equippedTreasures}
+          officerProgress={gameState.officerProgress}
           onFinish={handlePrisonerDebateFinish}
+        />
+      )}
+
+      {tutorialMode === 'council' && gameState?.phase === 'council' && (
+        <InteractiveTutorialOverlay
+          faction={gameState.faction}
+          steps={COUNCIL_TUTORIAL_STEPS}
+          stepIndex={tutorialStep}
+          labelPrefix="군막 입문 안내"
+          onPrev={() => setTutorialStep((s) => Math.max(0, s - 1))}
+          onNext={() => setTutorialStep((s) => Math.min(COUNCIL_TUTORIAL_STEPS.length - 1, s + 1))}
+          onSkip={() => closeTutorial('council')}
+          onFinish={() => closeTutorial('council')}
+        />
+      )}
+
+      {tutorialMode === 'battle' && gameState?.phase === 'battle' && (
+        <InteractiveTutorialOverlay
+          faction={gameState.faction}
+          steps={BATTLE_TUTORIAL_STEPS}
+          stepIndex={tutorialStep}
+          labelPrefix="전장 실전 안내"
+          onPrev={() => setTutorialStep((s) => Math.max(0, s - 1))}
+          onNext={() => setTutorialStep((s) => Math.min(BATTLE_TUTORIAL_STEPS.length - 1, s + 1))}
+          onSkip={() => closeTutorial('battle')}
+          onFinish={() => closeTutorial('battle')}
+        />
+      )}
+
+      {guideOpen && (
+        <TutorialGuideModal
+          initialTab={guideInitialTab}
+          inBattle={gameState?.phase === 'battle'}
+          onStartCouncilTutorial={
+            gameState?.phase === 'council'
+              ? () => {
+                  setTutorialMode('council');
+                  setTutorialStep(0);
+                }
+              : undefined
+          }
+          onStartBattleTutorial={
+            gameState?.phase === 'battle'
+              ? () => {
+                  setTutorialMode('battle');
+                  setTutorialStep(0);
+                }
+              : undefined
+          }
+          onClose={() => setGuideOpen(false)}
         />
       )}
     </div>

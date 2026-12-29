@@ -686,6 +686,7 @@ export function executeUltimateSkill(
   centerY: number,
   units: TacticalUnit[],
   grid: TerrainType[][],
+  expMult = 1,
 ): { nextUnits: TacticalUnit[]; nextGrid: TerrainType[][]; log: string } {
   const off = OFFICER_MAP[caster.officerId];
   const ult = off.ultimate;
@@ -698,7 +699,7 @@ export function executeUltimateSkill(
   const nextUnits = units.map((u) => {
     if (u.hp <= 0) return u;
     if (u.uid === caster.uid) {
-      return { ...u, spirit: 0, hasActed: true };
+      return grantUnitExp({ ...u, spirit: 0, hasActed: true }, Math.round(45 * expMult)).updatedUnit;
     }
     const dist = manhattan(u.x, u.y, centerX, centerY);
     if (dist > ult.radius) return u;
@@ -1063,3 +1064,123 @@ export function runEnemyTurnAll(
 
   return { nextUnits: currUnits, nextGrid: currGrid, logs };
 }
+
+/**
+ * 적 전체의 이동 가능 타일 + 실제 유효 공격 사거리를 합산한 위험 구역 계산
+ */
+export function computeEnemyThreatTiles(
+  units: TacticalUnit[],
+  grid: TerrainType[][],
+): Set<string> {
+  const threat = new Set<string>();
+  const h = grid.length;
+  const w = grid[0]?.length ?? 0;
+
+  for (const enemy of units) {
+    if (enemy.side !== 'enemy' || enemy.hp <= 0) continue;
+    const range = getUnitEffectiveRange(enemy);
+    const reachable = getReachableTiles(enemy, units, grid);
+    for (const tile of reachable) {
+      for (let dy = -range; dy <= range; dy++) {
+        const rem = range - Math.abs(dy);
+        for (let dx = -rem; dx <= rem; dx++) {
+          const nx = tile.x + dx;
+          const ny = tile.y + dy;
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+            threat.add(`${nx},${ny}`);
+          }
+        }
+      }
+    }
+  }
+  return threat;
+}
+
+const REINFORCEMENT_FALLBACK_POOL: Record<'chu' | 'han', string[]> = {
+  han: ['zhonglimo', 'jibu', 'longju', 'xiangbo', 'zhanghan', 'fanling', 'xiangying'],
+  chu: ['fankuai', 'caocan', 'pengyue', 'yingbu', 'xiaohe', 'lvxu', 'chenping'],
+};
+
+/**
+ * 중반 적 증원 스폰 — 이미 아군에 합류했거나 전장에 생존 중인 무장은 반대 진영 예비 풀로 자동 대체
+ */
+export function spawnTurnReinforcements(
+  stage: TacticalStageDef,
+  nextTurn: number,
+  playerFaction: 'chu' | 'han',
+  currUnits: TacticalUnit[],
+  recruitedIds: string[] = [],
+): TacticalUnit[] {
+  const reinf = (stage.reinforcements ?? []).find((r) => r.turn === nextTurn);
+  if (!reinf) return [];
+
+  const h = stage.grid.length;
+  const w = stage.grid[0]?.length ?? 0;
+  const occupied = new Set(
+    currUnits.filter((u) => u.hp > 0).map((u) => `${u.x},${u.y}`),
+  );
+  const forbiddenIds = new Set<string>([
+    ...recruitedIds,
+    ...currUnits.filter((u) => u.hp > 0).map((u) => u.officerId),
+  ]);
+  const fallbackPool = REINFORCEMENT_FALLBACK_POOL[playerFaction] ?? [];
+  const added: TacticalUnit[] = [];
+
+  const findOpenTile = (prefX: number, prefY: number): { x: number; y: number } | null => {
+    const candidates: Array<{ x: number; y: number; d: number }> = [];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        if (occupied.has(`${x},${y}`)) continue;
+        const ter = stage.grid[y][x];
+        if (TERRAIN_META[ter].moveCost >= 99) continue;
+        candidates.push({ x, y, d: Math.abs(x - prefX) + Math.abs(y - prefY) });
+      }
+    }
+    candidates.sort((a, b) => a.d - b.d);
+    return candidates[0] ? { x: candidates[0].x, y: candidates[0].y } : null;
+  };
+
+  reinf.spawns.forEach((sp, i) => {
+    let officerId = sp.officerId;
+    if (forbiddenIds.has(officerId)) {
+      const replacement = fallbackPool.find((fid) => !forbiddenIds.has(fid) && OFFICER_MAP[fid]);
+      if (!replacement) return;
+      officerId = replacement;
+    }
+    const off = OFFICER_MAP[officerId];
+    if (!off) return;
+
+    const spot = findOpenTile(sp.x, sp.y);
+    if (!spot) return;
+
+    occupied.add(`${spot.x},${spot.y}`);
+    forbiddenIds.add(officerId);
+    const maxTroops = 3400 + stage.chapter * 520;
+
+    added.push({
+      uid: `enemy_reinf_${nextTurn}_${i}_${off.id}`,
+      officerId: off.id,
+      side: 'enemy',
+      x: spot.x,
+      y: spot.y,
+      hp: maxTroops,
+      maxHp: maxTroops,
+      mp: Math.max(40, Math.round(off.stats.int * 0.85)),
+      maxMp: Math.max(40, Math.round(off.stats.int * 0.85)),
+      morale: 96,
+      spirit: 40,
+      hasMoved: false,
+      hasActed: false,
+      statuses: {},
+      facing: 'left',
+      isoFacing: 'SW',
+      level: Math.max(2, stage.chapter * 2),
+      exp: 0,
+      classTier: stage.chapter >= 4 ? 2 : 1,
+      rankId: 'zahao',
+    });
+  });
+
+  return added;
+}
+

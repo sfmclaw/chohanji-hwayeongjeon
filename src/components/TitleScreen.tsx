@@ -1,5 +1,5 @@
 import React from 'react';
-import { BookOpen, Play, FolderOpen, Swords } from 'lucide-react';
+import { BookOpen, HelpCircle, Play, FolderOpen, Swords } from 'lucide-react';
 import { OFFICER_MAP } from '../data/officers';
 import type { DifficultyId, PlayableFactionId } from '../types/game';
 import { FullBodyStage } from './FullBodyStage';
@@ -13,6 +13,7 @@ interface TitleScreenProps {
   onStartNew: () => void;
   onOpenContinue: () => void;
   onOpenCodex: () => void;
+  onOpenGuide: () => void;
 }
 
 const DIFFICULTIES: Array<{ id: DifficultyId; label: string; hint: string }> = [
@@ -30,6 +31,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onStartNew,
   onOpenContinue,
   onOpenCodex,
+  onOpenGuide,
 }) => {
   const yuji = OFFICER_MAP.yuji;
   const lvzhi = OFFICER_MAP.lvzhi;
@@ -95,6 +97,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         <div className="title-cta-group">
           <button id="btn-start-game" type="button" className="btn-koei btn-koei-primary" onClick={onStartNew}>
             <Play size={16} /> 천하쟁패 개시
+          </button>
+          <button
+            id="btn-open-guide-title"
+            type="button"
+            className="btn-koei"
+            onClick={onOpenGuide}
+          >
+            <HelpCircle size={16} /> 초보자 입문 병법서
           </button>
           <button
             id="btn-open-codex-title"

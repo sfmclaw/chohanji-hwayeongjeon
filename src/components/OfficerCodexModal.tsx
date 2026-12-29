@@ -120,7 +120,7 @@ export const OfficerCodexModal: React.FC<OfficerCodexModalProps> = ({
   }, [factionFilter, genderFilter, sortBy, query]);
 
   const current: Officer =
-    ALL_OFFICERS.find((o) => o.id === selectedId) ?? filtered[0] ?? ALL_OFFICERS[0];
+    filtered.find((o) => o.id === selectedId) ?? filtered[0] ?? ALL_OFFICERS[0];
   const prog = officerProgress[current.id];
   const stats = getEffectiveStats(current.id, equippedTreasures, officerProgress);
   const classTitle = prog ? getPromotedClassTitle(current.unitClass, prog.classTier) : UNIT_CLASS_LABELS[current.unitClass];

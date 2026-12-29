@@ -69,6 +69,7 @@ interface BlacksmithTabProps {
   onBuyEquipment: (itemId: string) => void;
   onBuyAndEquip: (officerId: string, itemId: string) => void;
   onEquipBlacksmith: (officerId: string, itemId: string) => void;
+  onAutoEquipBest: (officerId: string) => void;
   onForgeEquipment: (officerId: string, slot: 'weapon' | 'armor') => void;
   onBuyConsumable: (id: ConsumableId) => void;
   onEquipTreasure: (officerId: string, treasureId: string) => void;
@@ -82,6 +83,7 @@ export const BlacksmithTab: React.FC<BlacksmithTabProps> = ({
   onBuyEquipment,
   onBuyAndEquip,
   onEquipBlacksmith,
+  onAutoEquipBest,
   onForgeEquipment,
   onBuyConsumable,
   onEquipTreasure,
@@ -92,11 +94,12 @@ export const BlacksmithTab: React.FC<BlacksmithTabProps> = ({
   const trId = state.equippedTreasures[adjutant.id];
   const bonuses = computeDomesticBonuses(state.domestic);
   const currentEquippedInShopSlot = prog.equipment[shopSlot] ? EQUIPMENT_MAP[prog.equipment[shopSlot]!] : undefined;
+  const totalStockCount = Object.values(state.equipmentStock).reduce((s, n) => s + n, 0);
 
   return (
     <div className="camp-section-body">
       {/* 5성 담금질 모루 패널 */}
-      <div className="camp-forge-box forge-anvil-panel">
+      <div id="forge-anvil-panel" className="camp-forge-box forge-anvil-panel">
         <div className="forge-head-row">
           <div>
             <strong className="forge-title">
@@ -108,9 +111,20 @@ export const BlacksmithTab: React.FC<BlacksmithTabProps> = ({
                 : '상업 70 이상 달성 시 대장간·군수고 5% 할인 (90 이상 10% 할인)'}
             </div>
           </div>
-          {bonuses.shopDiscountPct > 0 && (
-            <span className="discount-seal-pill">-{bonuses.shopDiscountPct}% 할인</span>
-          )}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            {bonuses.shopDiscountPct > 0 && (
+              <span className="discount-seal-pill">-{bonuses.shopDiscountPct}% 할인</span>
+            )}
+            <button
+              id="btn-auto-equip-best"
+              type="button"
+              className="btn-koei btn-koei-sm btn-koei-jade"
+              disabled={totalStockCount <= 0}
+              onClick={() => onAutoEquipBest(adjutant.id)}
+            >
+              <Zap size={12} /> 보유 재고 자동 장착 ({totalStockCount})
+            </button>
+          </div>
         </div>
 
         <div className="forge-slots-grid">
@@ -309,6 +323,11 @@ export const PromotionTab: React.FC<PromotionTabProps> = ({
 
   return (
     <div className="camp-section-body">
+      {prog.level < 4 && (
+        <div className="promo-beginner-hint">
+          💡 입문 안내: 전장에서 싸워 <strong>Lv.4</strong>가 되면 첫 관직 승진이, <strong>Lv.8</strong>이 되면 상위 병과 전직이 열립니다. 지금은 바로 출진하셔도 좋습니다!
+        </div>
+      )}
       <div className="camp-forge-box">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
